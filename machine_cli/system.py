@@ -2,6 +2,8 @@
 
 Call these as `system.<name>(...)` so tests can replace them in one place."""
 
+# aihealth: disable=primitive_obsession -- command lines, prompts and menu entries are plain strings
+
 from __future__ import annotations
 
 import os
@@ -11,7 +13,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import click
 
@@ -102,31 +104,9 @@ def run(
     redirected, so it cannot be combined with the capture options."""
     debug("$ " + shlex.join(str(arg) for arg in args))
     if tee_stderr:
-        if capture or interactive_stdout or input_text is not None:
+        if any((capture, interactive_stdout, input_text is not None)):
             raise ValueError("tee_stderr cannot be combined with capture or input")
-        process = subprocess.Popen(
-            list(args),
-            cwd=str(cwd) if cwd else None,
-            env=env,
-            stderr=subprocess.PIPE,
-        )
-        assert process.stderr is not None
-        chunks = []
-        try:
-            while chunk := os.read(process.stderr.fileno(), 4096):
-                text = chunk.decode("utf-8", errors="replace")
-                sys.stderr.write(text)
-                sys.stderr.flush()
-                chunks.append(text)
-        except BaseException:
-            process.kill()
-            raise
-        finally:
-            code = process.wait()
-            process.stderr.close()
-        if check and code:
-            raise subprocess.CalledProcessError(code, list(args))
-        return subprocess.CompletedProcess(list(args), code, None, "".join(chunks))
+        return _run_tee_stderr(args, cwd, check, env)
     return subprocess.run(
         list(args),
         cwd=str(cwd) if cwd else None,
@@ -137,6 +117,40 @@ def run(
         stdout=subprocess.PIPE if (capture or interactive_stdout) else None,
         stderr=subprocess.PIPE if capture else None,
     )
+
+
+def _run_tee_stderr(
+    args: Sequence[str], cwd: Optional[Path], check: bool, env: Optional[dict]
+) -> subprocess.CompletedProcess:
+    process = subprocess.Popen(
+        list(args),
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stderr is not None
+    try:
+        stderr = _tee_stderr(process)
+    except BaseException:
+        process.kill()
+        raise
+    finally:
+        code = process.wait()
+        process.stderr.close()
+    if check and code:
+        raise subprocess.CalledProcessError(code, list(args))
+    return subprocess.CompletedProcess(list(args), code, None, stderr)
+
+
+def _tee_stderr(process: subprocess.Popen) -> str:
+    """Pass the process's stderr through as it arrives and return all of it."""
+    chunks = []
+    while chunk := os.read(process.stderr.fileno(), 4096):
+        text = chunk.decode("utf-8", errors="replace")
+        sys.stderr.write(text)
+        sys.stderr.flush()
+        chunks.append(text)
+    return "".join(chunks)
 
 
 def _is_checkout(path: Path) -> bool:
@@ -150,30 +164,25 @@ def linked_repo() -> tuple[Optional[Path], str]:
         reason = "is not a link" if link.exists() else "does not exist"
         return None, f"{link} {reason}; run bootstrap from the checkout"
     target = link.resolve()
-    checkout = target.parent.parent
-    if (
-        target.parent.name != "machine_cli"
-        or not target.is_file()
-        or not _is_checkout(checkout)
-    ):
+    if not _points_into_checkout(target):
         return None, f"{link} does not point into a dotfiles checkout ({target})"
-    return checkout, ""
+    return target.parent.parent, ""
+
+
+def _points_into_checkout(target: Path) -> bool:
+    """True for machine_cli/<file> of a dotfiles checkout."""
+    if target.parent.name != "machine_cli" or not target.is_file():
+        return False
+    return _is_checkout(target.parent.parent)
 
 
 def detect_repo() -> Path:
-    env = os.environ.get("DOTFILES_REPO")
-    if env:
-        candidate = Path(env).expanduser()
-        if _is_checkout(candidate):
-            return candidate
-        print(
-            f"machine: DOTFILES_REPO={env} is not a dotfiles checkout; searching elsewhere",
-            file=sys.stderr,
-        )
-    here = Path(__file__).resolve()
-    for parent in [here.parent, *here.parents]:
-        if _is_checkout(parent):
-            return parent
+    from_env = _repo_from_env()
+    if from_env is not None:
+        return from_env
+    containing = _repo_containing(Path(__file__).resolve())
+    if containing is not None:
+        return containing
     linked, _reason = linked_repo()
     if linked is not None:
         return linked
@@ -182,6 +191,28 @@ def detect_repo() -> Path:
         return fallback
     die("cannot find dotfiles repository")
     raise AssertionError
+
+
+def _repo_from_env() -> Optional[Path]:
+    """$DOTFILES_REPO when it is a checkout; a notice when it is set but is none."""
+    env = os.environ.get("DOTFILES_REPO")
+    if not env:
+        return None
+    candidate = Path(env).expanduser()
+    if _is_checkout(candidate):
+        return candidate
+    print(
+        f"machine: DOTFILES_REPO={env} is not a dotfiles checkout; searching elsewhere",
+        file=sys.stderr,
+    )
+    return None
+
+
+def _repo_containing(here: Path) -> Optional[Path]:
+    for parent in [here.parent, *here.parents]:
+        if _is_checkout(parent):
+            return parent
+    return None
 
 
 def hostname_short() -> str:
@@ -217,32 +248,46 @@ def _checklist(
     names = list(choices)
     chosen = {name for name in names if name in selected}
     cursor = 0
-    keys = {"\x1b[A": -1, "\x1b[B": 1, "k": -1, "j": 1}
     click.echo(f"{title} (up/down move, space toggles, a all, n none, Enter confirms)")
     first = True
     while True:
         if not first:
             click.echo(f"\x1b[{len(names)}A\x1b[J", nl=False)
         first = False
-        for index, name in enumerate(names):
-            pointer = ">" if index == cursor else " "
-            mark = "x" if name in chosen else " "
-            line = f" {pointer} [{mark}] {name:20} {choices[name]}".rstrip()
-            click.echo(line[: shutil.get_terminal_size().columns - 1])
+        _draw_checklist(choices, chosen, cursor)
         try:
             key = click.getchar()
         except (OSError, EOFError):
             return None
         if key in ("\r", "\n"):
             return [name for name in names if name in chosen]
-        if key in keys:
-            cursor = (cursor + keys[key]) % len(names)
-        elif key == " ":
-            chosen ^= {names[cursor]}
-        elif key == "a":
-            chosen = set(names)
-        elif key == "n":
-            chosen = set()
+        chosen, cursor = _checklist_key(key, names, chosen, cursor)
+
+
+_CHECKLIST_MOVES = {"\x1b[A": -1, "\x1b[B": 1, "k": -1, "j": 1}
+
+
+def _draw_checklist(choices: Dict[str, str], chosen: Set[str], cursor: int) -> None:
+    for index, name in enumerate(choices):
+        pointer = ">" if index == cursor else " "
+        mark = "x" if name in chosen else " "
+        line = f" {pointer} [{mark}] {name:20} {choices[name]}".rstrip()
+        click.echo(line[: shutil.get_terminal_size().columns - 1])
+
+
+def _checklist_key(
+    key: str, names: List[str], chosen: Set[str], cursor: int
+) -> Tuple[Set[str], int]:
+    """The selection and cursor after one key press."""
+    if key in _CHECKLIST_MOVES:
+        return chosen, (cursor + _CHECKLIST_MOVES[key]) % len(names)
+    if key == " ":
+        return chosen ^ {names[cursor]}, cursor
+    if key == "a":
+        return set(names), cursor
+    if key == "n":
+        return set(), cursor
+    return chosen, cursor
 
 
 def choose_many(
@@ -281,11 +326,16 @@ def _choose_many_by_number(
         if answer == "-":
             return []
         try:
-            toggled = {
-                names[int(part) - 1] for part in answer.split(",") if part.strip()
-            }
-            if any(int(part) < 1 for part in answer.split(",") if part.strip()):
-                raise IndexError
-            return [n for n in names if (n in selected) != (n in toggled)]
+            toggled = _toggled_by_numbers(answer, names)
         except (ValueError, IndexError):
             click.echo(f"enter numbers between 1 and {len(names)}")
+            continue
+        return [n for n in names if (n in selected) != (n in toggled)]
+
+
+def _toggled_by_numbers(answer: str, names: List[str]) -> Set[str]:
+    """The names an answer such as `3,7` numbers; ValueError or IndexError if invalid."""
+    toggled = {names[int(part) - 1] for part in answer.split(",") if part.strip()}
+    if any(int(part) < 1 for part in answer.split(",") if part.strip()):
+        raise IndexError
+    return toggled

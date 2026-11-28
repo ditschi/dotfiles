@@ -1,5 +1,7 @@
 """Dotfile groups: choose the groups for a host and apply them with `mise dot`."""
 
+# aihealth: disable=primitive_obsession -- context, device and group names are plain strings across the CLI
+
 from __future__ import annotations
 
 import errno
@@ -123,6 +125,15 @@ SWEEP_SKIP_DIRS = {
 SWEEP_MAX_DEPTH = 5
 
 
+def _link_target(link: Path) -> Path:
+    return (link.parent / os.readlink(link)).resolve(strict=False)
+
+
+def _inside(path: Path, repo: Path) -> bool:
+    """True for the checkout itself or a path inside it."""
+    return path == repo or repo in path.parents
+
+
 def sweep_dangling_links(home: Path, repo: Path) -> list[Path]:
     """Remove dangling symlinks in `home` whose target lay inside the checkout."""
     repo = repo.resolve()
@@ -130,22 +141,28 @@ def sweep_dangling_links(home: Path, repo: Path) -> list[Path]:
     base_depth = len(home.parts)
     for current, dirs, files in os.walk(home):
         depth = len(Path(current).parts) - base_depth
-        dirs[:] = [
-            d
-            for d in dirs
-            if d not in SWEEP_SKIP_DIRS
-            and depth < SWEEP_MAX_DEPTH
-            and not os.path.islink(os.path.join(current, d))
-        ]
+        dirs[:] = _sweep_dirs(current, dirs) if depth < SWEEP_MAX_DEPTH else []
         for name in files:
             link = Path(current) / name
-            if not link.is_symlink() or link.exists():
-                continue
-            target = (link.parent / os.readlink(link)).resolve(strict=False)
-            if target == repo or repo in target.parents:
+            if _is_dangling_into(link, repo):
                 link.unlink()
                 removed.append(link)
     return removed
+
+
+def _sweep_dirs(current: str, dirs: list[str]) -> list[str]:
+    """The subdirectories to descend into: no skipped name, no symlink."""
+    return [
+        d
+        for d in dirs
+        if d not in SWEEP_SKIP_DIRS and not os.path.islink(os.path.join(current, d))
+    ]
+
+
+def _is_dangling_into(link: Path, repo: Path) -> bool:
+    if not link.is_symlink() or link.exists():
+        return False
+    return _inside(_link_target(link), repo)
 
 
 def group_targets(
@@ -176,36 +193,58 @@ def clear_conflicting_targets(
     repo = repo.resolve()
     changed: list[tuple[Path, str]] = []
     for source, target in group_targets(repo, home, groups):
-        for parent in reversed(target.relative_to(home).parents[:-1]):
-            link = home / parent
-            if not link.is_symlink():
-                continue
-            current = (link.parent / os.readlink(link)).resolve(strict=False)
-            if current == repo or repo in current.parents:
-                link.unlink()
-                changed.append((link, "removed stale link"))
-            break
+        changed.extend(_clear_stale_parent_link(repo, home, target))
         if target.is_symlink():
-            current = (target.parent / os.readlink(target)).resolve(strict=False)
-            # Compare resolved paths: a group file may itself be a link to another
-            # group file (one source, two targets).
-            right = source.resolve(strict=False)
-            if current != right and (current == repo or repo in current.parents):
-                target.unlink()
-                changed.append((target, "removed stale link"))
+            changed.extend(_clear_stale_link(repo, source, target))
         elif target.is_file():
-            if filecmp.cmp(source, target, shallow=False):
-                target.unlink()
-                changed.append((target, "removed identical file"))
-                continue
-            backup = target.with_name(target.name + ".pre-dotfiles")
-            n = 1
-            while backup.exists() or backup.is_symlink():
-                n += 1
-                backup = target.with_name(f"{target.name}.pre-dotfiles.{n}")
-            target.rename(backup)
-            changed.append((target, f"moved aside to {backup.name}"))
+            changed.append(_clear_file(source, target))
     return changed
+
+
+def _clear_stale_parent_link(
+    repo: Path, home: Path, target: Path
+) -> list[tuple[Path, str]]:
+    """Remove the outermost linked parent directory of `target` if it points into
+    the checkout."""
+    for parent in reversed(target.relative_to(home).parents[:-1]):
+        link = home / parent
+        if not link.is_symlink():
+            continue
+        if _inside(_link_target(link), repo):
+            link.unlink()
+            return [(link, "removed stale link")]
+        return []
+    return []
+
+
+def _clear_stale_link(repo: Path, source: Path, target: Path) -> list[tuple[Path, str]]:
+    current = _link_target(target)
+    # Compare resolved paths: a group file may itself be a link to another
+    # group file (one source, two targets).
+    right = source.resolve(strict=False)
+    if current != right and _inside(current, repo):
+        target.unlink()
+        return [(target, "removed stale link")]
+    return []
+
+
+def _clear_file(source: Path, target: Path) -> tuple[Path, str]:
+    if filecmp.cmp(source, target, shallow=False):
+        target.unlink()
+        return (target, "removed identical file")
+    backup = _free_backup_path(target)
+    target.rename(backup)
+    return (target, f"moved aside to {backup.name}")
+
+
+def _free_backup_path(target: Path) -> Path:
+    """`<name>.pre-dotfiles`, else `<name>.pre-dotfiles.<n>` with n from 2."""
+    backup = target.with_name(target.name + ".pre-dotfiles")
+    n = 1
+    while backup.exists() or backup.is_symlink():
+        n += 1
+        backup = target.with_name(f"{target.name}.pre-dotfiles.{n}")
+    return backup
 
 
 class DotfilesMixin:
@@ -268,6 +307,14 @@ class DotfilesMixin:
             Path(self.repo), self.home, self.host_dotfile_groups()
         ):
             log(f"{target}: {what}")
+        self._mise_dot_apply()
+        self._restrict_linked_ssh_config()
+        for link in sweep_dangling_links(self.home, Path(self.repo)):
+            log(f"removed dangling link {link}")
+        self.apply_ssh_client()
+        self.ensure_machine_link()
+
+    def _mise_dot_apply(self) -> None:
         env = self.dotfiles_env()
         root = Path(env["MISE_DOTFILES_ROOT"])
         system.run(
@@ -291,32 +338,19 @@ class DotfilesMixin:
                 "dotfiles are still not in place after the apply "
                 "(see: mise dot status):\n" + (status.stdout or "").strip()
             )
+
+    def _restrict_linked_ssh_config(self) -> None:
+        """Mode 0600 for ~/.ssh/config when it links to a group file of the checkout."""
         ssh_config = self.home / ".ssh/config"
-        if ssh_config.is_symlink() and ssh_config.is_file():
-            resolved_config = ssh_config.resolve()
-            repo = Path(self.repo).resolve()
-            for group in self.host_dotfile_groups():
-                source = repo / "home" / group / ".ssh/config"
-                if (
-                    source.resolve() == resolved_config
-                    and repo in resolved_config.parents
-                ):
-                    mode = stat.S_IMODE(resolved_config.stat().st_mode)
-                    if mode != 0o600:
-                        try:
-                            resolved_config.chmod(0o600)
-                        except OSError as exc:
-                            if exc.errno != errno.EROFS:
-                                raise
-                            log(
-                                f"{resolved_config}: read-only checkout, cannot set "
-                                f"mode 0600 (is {mode:04o})"
-                            )
-                    break
-        for link in sweep_dangling_links(self.home, Path(self.repo)):
-            log(f"removed dangling link {link}")
-        self.apply_ssh_client()
-        self.ensure_machine_link()
+        if not (ssh_config.is_symlink() and ssh_config.is_file()):
+            return
+        resolved_config = ssh_config.resolve()
+        repo = Path(self.repo).resolve()
+        for group in self.host_dotfile_groups():
+            source = repo / "home" / group / ".ssh/config"
+            if source.resolve() == resolved_config and repo in resolved_config.parents:
+                _chmod_0600(resolved_config)
+                break
 
     def write_github_token_config(self, context: str) -> None:
         path = self.home / GITHUB_TOKEN_CONFIG
@@ -336,33 +370,25 @@ class DotfilesMixin:
         """
         if context != "private" or device == "container":
             return
-        current = system.run(
-            ["git", "-C", str(self.repo), "remote", "get-url", "origin"],
-            check=False,
-            capture=True,
-        )
-        ssh_url = (
-            github_ssh_url(current.stdout or "") if current.returncode == 0 else ""
-        )
+        ssh_url = self._origin_ssh_url()
         if not ssh_url or not system.have("ssh"):
             return
-        probe = system.run(
-            [
-                "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                "-o", "StrictHostKeyChecking=accept-new", "git@github.com",
-            ],
-            check=False,
-            capture=True,
-        )  # fmt: skip
-        if "successfully authenticated" not in (probe.stderr or "") + (
-            probe.stdout or ""
-        ):
+        if not _ssh_to_github_authenticates():
             log("SSH to GitHub does not authenticate; origin stays on HTTPS")
             return
         system.run(
             ["git", "-C", str(self.repo), "remote", "set-url", "origin", ssh_url]
         )
         log(f"origin now uses SSH: {ssh_url}")
+
+    def _origin_ssh_url(self) -> str:
+        """The SSH URL for an https github.com origin, else an empty string."""
+        current = system.run(
+            ["git", "-C", str(self.repo), "remote", "get-url", "origin"],
+            check=False,
+            capture=True,
+        )
+        return github_ssh_url(current.stdout or "") if current.returncode == 0 else ""
 
     def ensure_machine_link(self) -> None:
         """~/.local/bin/machine -> the CLI of this checkout (like bootstrap).
@@ -390,3 +416,28 @@ class DotfilesMixin:
         except OSError as exc:
             return f"mise group configuration unreadable: {exc}"
         return ""
+
+
+def _ssh_to_github_authenticates() -> bool:
+    probe = system.run(
+        [
+            "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new", "git@github.com",
+        ],
+        check=False,
+        capture=True,
+    )  # fmt: skip
+    return "successfully authenticated" in (probe.stderr or "") + (probe.stdout or "")
+
+
+def _chmod_0600(path: Path) -> None:
+    """Set mode 0600 unless it is set; a read-only checkout only gets a notice."""
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode == 0o600:
+        return
+    try:
+        path.chmod(0o600)
+    except OSError as exc:
+        if exc.errno != errno.EROFS:
+            raise
+        log(f"{path}: read-only checkout, cannot set mode 0600 (is {mode:04o})")

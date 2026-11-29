@@ -3,4 +3,4 @@
 # Arguments go to ai-health unchanged; always pass --config (.aihealth.toml, or
 # .aihealth-tests.toml for tests/).
 set -euo pipefail
-exec uvx --quiet --from "git+https://github.com/epatel/ai-health@033d1867fe514867d944d9387ee72db0188eed47" aihealth "$@"
+exec uvx --quiet --from "git+https://github.com/epatel/ai-health@1c233dd5bed0fd26c6ab0c8b8eecd34c23f247b7" aihealth "$@"

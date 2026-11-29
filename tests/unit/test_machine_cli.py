@@ -208,11 +208,11 @@ def test_zsh_completion_registers_machine():
     assert "compdef _machine_completion machine" in result.stdout
 
 
-def test_dynamic_completion_resolves_subcommands():
+def _complete(words: str, cword: str) -> list[str]:
     env = {
         **os.environ,
-        "COMP_WORDS": "machine upd",
-        "COMP_CWORD": "1",
+        "COMP_WORDS": words,
+        "COMP_CWORD": cword,
         "_MACHINE_COMPLETE": "bash_complete",
     }
     result = subprocess.run(
@@ -222,7 +222,11 @@ def test_dynamic_completion_resolves_subcommands():
         text=True,
         env=env,
     )
-    assert "plain,update" in result.stdout.split()
+    return result.stdout.split()
+
+
+def test_dynamic_completion_resolves_subcommands():
+    assert "plain,update" in _complete("machine upd", "1")
 
 
 def test_repo_is_in_help_and_completion():
@@ -233,37 +237,11 @@ def test_repo_is_in_help_and_completion():
         text=True,
     ).stdout
     assert "print the path of the live checkout" in help_text
-    env = {
-        **os.environ,
-        "COMP_WORDS": "machine rep",
-        "COMP_CWORD": "1",
-        "_MACHINE_COMPLETE": "bash_complete",
-    }
-    result = subprocess.run(
-        [sys.executable, str(MACHINE)],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    assert "plain,repo" in result.stdout.split()
+    assert "plain,repo" in _complete("machine rep", "1")
 
 
 def test_env_push_is_in_completion():
-    env = {
-        **os.environ,
-        "COMP_WORDS": "machine env pu",
-        "COMP_CWORD": "2",
-        "_MACHINE_COMPLETE": "bash_complete",
-    }
-    result = subprocess.run(
-        [sys.executable, str(MACHINE)],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    assert {"plain,pull", "plain,push"} <= set(result.stdout.split())
+    assert {"plain,pull", "plain,push"} <= set(_complete("machine env pu", "2"))
 
 
 def test_env_groups_by_context(tmp_path: Path, monkeypatch):
@@ -407,14 +385,8 @@ def test_sde_prefers_repository_script_and_uses_shared_fallback(tmp_path, shell)
     assert extended.stdout == "shared:--extended -- argument with spaces"
 
 
-@pytest.mark.parametrize("extended,image", [(False, ""), (True, "existing-image")])
-def test_shared_sde_one_off_commands_and_extended_mounts(tmp_path, extended, image):
-    import json
-
-    home = tmp_path / "host home"
-    home.mkdir()
-    tools = tmp_path / "bin"
-    tools.mkdir()
+def _one_off_docker_stub(tools: Path) -> None:
+    """docker stub that logs its calls, reports DOCKER_IMAGE and fails `run` with 7."""
     docker = tools / "docker"
     docker.write_text(
         f"#!{sys.executable}\n"
@@ -427,6 +399,17 @@ def test_shared_sde_one_off_commands_and_extended_mounts(tmp_path, extended, ima
         "    raise SystemExit(7)\n"
     )
     docker.chmod(0o755)
+
+
+@pytest.mark.parametrize("extended,image", [(False, ""), (True, "existing-image")])
+def test_shared_sde_one_off_commands_and_extended_mounts(tmp_path, extended, image):
+    import json
+
+    home = tmp_path / "host home"
+    home.mkdir()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    _one_off_docker_stub(tools)
     project = tmp_path / "project"
     (project / ".devcontainer").mkdir(parents=True)
     (project / ".devcontainer/initialize-command.sh").write_text(

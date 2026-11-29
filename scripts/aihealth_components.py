@@ -9,7 +9,7 @@
                                                     more than 0.01 below BASE, counted over
                                                     the files that exist in both
 
-Both revisions are exported with `git archive` and scanned with the profiles of the
+Both revisions are exported with `git archive` and scanned with the profile of the
 current checkout, so a change of the profile does not count as a change of the code.
 """
 
@@ -24,32 +24,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "scripts" / "aihealth"
+CONFIG = ROOT / ".aihealth.toml"
 TOLERANCE = 0.01
 SHELL_LANGUAGES = {"bash", "zsh", "sh", "shell"}
 
 
-def code_component(entry: dict) -> str | None:
-    """Component of a file from the code scan: python-cli or shell."""
+def component(entry: dict) -> str | None:
+    """Component of a file from the scan: python-tests, python-cli or shell."""
     if entry["language"] == "python":
-        return "python-cli"
+        return "python-tests" if entry["path"].startswith("tests/") else "python-cli"
     return "shell" if entry["language"] in SHELL_LANGUAGES else None
 
 
-def tests_component(entry: dict) -> str | None:
-    """The tests scan holds the python-tests component only."""
-    return "python-tests" if entry["language"] == "python" else None
-
-
-def component_files(scans: dict[str, dict]) -> dict[str, tuple[str, float, int]]:
+def component_files(report: dict) -> dict[str, tuple[str, float, int]]:
     """Component, score and lines of code per repository path, from ai-health scan JSON."""
-    files = {e["path"]: (code_component(e), e) for e in scans["code"]["files"]}
-    files |= {
-        f"tests/{e['path']}": (tests_component(e), e) for e in scans["tests"]["files"]
-    }
     return {
-        path: (name, entry["score"], entry["loc"])
-        for path, (name, entry) in files.items()
-        if name
+        entry["path"]: (name, entry["score"], entry["loc"])
+        for entry in report["files"]
+        if (name := component(entry))
     }
 
 
@@ -90,29 +82,12 @@ def export(revision: str, target: Path) -> None:
     subprocess.run(["git", "-C", str(target), "add", "-A"], check=True)
 
 
-def scan(tree: Path) -> dict[str, dict]:
-    configs = {
-        "code": (tree, ".aihealth.toml"),
-        "tests": (tree / "tests", ".aihealth-tests.toml"),
-    }
-    return {
-        name: _scan_json(path, ROOT / config)
-        for name, (path, config) in configs.items()
-    }
-
-
-def _scan_json(path: Path, config: Path) -> dict:
-    command = [
-        str(WRAPPER),
-        "scan",
-        str(path),
-        "--config",
-        str(config),
-        "--format",
-        "json",
-    ]
+def scan(tree: Path) -> dict:
+    command = [str(WRAPPER), "scan", str(tree), "--config", str(CONFIG)]
     return json.loads(
-        subprocess.run(command, check=True, capture_output=True, text=True).stdout
+        subprocess.run(
+            [*command, "--format", "json"], check=True, capture_output=True, text=True
+        ).stdout
     )
 
 

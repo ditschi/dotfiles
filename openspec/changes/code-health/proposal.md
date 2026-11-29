@@ -8,9 +8,9 @@ After comparing approaches across six repositories, the owner decided on 2026-11
 
 ## What Changes
 
-- ai-health (github.com/epatel/ai-health, MIT, deterministic, no AI needed) pinned to commit `033d1867fe514867d944d9387ee72db0188eed47` (v0.4.0) in one place, `scripts/aihealth`, which only runs it through `uvx` and passes the arguments through.
-- Components with their own score: `python-cli` (all Python outside `tests/`, `openspec/` and the third-party skills), `python-tests` (`tests/`), `shell` (sh, bash and zsh files ai-health detects). Ansible has no score; ansible-lint stays its gate (owner decision Q3). Python scripts without a file extension (`machine_cli/machine`, `ssh-route`, `ssh-tunnel`, `work-net`, `homelab-ci`) are a documented gap while epatel/ai-health#3 is open (owner decision Q16).
-- Profile "strict" in `.aihealth.toml` (CodeScene thresholds, `decay = 8`, `density_loc = 100000`, `delta.tolerance = 0`; owner decision Q15); `.aihealth-tests.toml` repeats it and switches off the argument, primitive and cohesion smells for tests.
+- ai-health (github.com/epatel/ai-health, MIT, deterministic, no AI needed) pinned to commit `1c233dd5bed0fd26c6ab0c8b8eecd34c23f247b7` (v0.7.2; first v0.4.0) in one place, `scripts/aihealth`, which only runs it through `uvx` and passes the arguments through.
+- Components with their own score: `python-cli` (all Python outside `tests/`, `openspec/` and the third-party skills), `python-tests` (`tests/`), `shell` (sh, bash and zsh files ai-health detects). Ansible has no score; ansible-lint stays its gate (owner decision Q3). Python scripts without a file extension (`machine_cli/machine`, `ssh-route`, `ssh-tunnel`, `work-net`, `homelab-ci`) are scored by their shebang since v0.7.0 (epatel/ai-health#3; until then a documented gap, owner decision Q16).
+- Profile "strict" in `.aihealth.toml` (CodeScene thresholds, `decay = 8`, `density_loc = 100000`, `delta.tolerance = 0`; owner decision Q15); an `[[overrides]]` table for `tests/*` in the same file switches off the argument, primitive and cohesion smells for tests.
 - Commands: `uvx nox -s code-health` (scan report per component) and `scripts/aihealth delta --config <component config>` for the changed files, with `--format json` for agents.
 - Gate: pre-commit hook `aihealth delta --staged` per component (exit 1 on any degradation; new files must have no smell); CI `delta` against the merge base with `main` per component and a comparison of the component scores of merge base and head (owner decision Q6); the tree-sitter grammars are cached in CI.
 - Suppressions only file-wide as `# aihealth: disable=<smell> -- <reason>`; a pygrep hook rejects them without a reason.
@@ -33,7 +33,7 @@ Affected profiles: none. The check runs only in the repository (development, pre
 
 ## Impact
 
-- New: `scripts/aihealth`, `scripts/aihealth_components.py`, `.aihealth.toml`, `.aihealth-tests.toml`, `ruff.toml`, `docs/code-health.md`, the seven skills under `.claude/skills/` with `skills-lock.json`, unit tests for the configuration consistency.
+- New: `scripts/aihealth`, `scripts/aihealth_components.py`, `.aihealth.toml`, `ruff.toml`, `docs/code-health.md`, the seven skills under `.claude/skills/` with `skills-lock.json`, unit tests for the configuration consistency.
 - Changed: `AGENTS.md`, `noxfile.py`, `.pre-commit-config.yaml`, `.github/workflows/verify.yml`, `Readme.md`, `docs/testing.md`; the ruff migration reformats Python files without changing behaviour. Refactorings touch `machine_cli/`, scripts under `home/`, `ansible/` and `tests/` without changing behaviour.
 - Dependencies: ai-health and tree-sitter-language-pack (about 30 MB of grammars, cached) via `uvx`, only for development and CI; ruff via pre-commit.
 

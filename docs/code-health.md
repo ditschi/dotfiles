@@ -14,7 +14,7 @@ uvx nox -s code-health                                             # the scan pl
 scripts/aihealth_components.py --compare "$(git merge-base origin/main HEAD)" HEAD   # what CI checks
 ```
 
-`scripts/aihealth` only pins ai-health to a commit (so `uvx` serves it from the cache, also offline after the first run) and passes every argument through. Always give `--config`: `aihealth scan <dir>` otherwise reads `<dir>/.aihealth.toml` and silently falls back to the defaults. `scripts/aihealth_components.py` exists because ai-health has no comparison of component scores between two revisions; it exports both with `git archive`, scans them with the checkout's profile and splits the JSON into components. A full scan takes about 3 s.
+`scripts/aihealth` only pins ai-health to a commit (so `uvx` serves it from the cache, also offline after the first run) and passes every argument through. Always give `--config`: `aihealth scan <dir>` otherwise reads `<dir>/.aihealth.toml` and silently falls back to the defaults. Scan the whole repository (`scan .`) or single files, not a subdirectory: the `[[overrides]]` paths are relative to the scanned directory, so `scan tests` scores the tests without them (24 test files lower). `delta` and single-file scans resolve paths from the repository root and apply them. `scripts/aihealth_components.py` exists because ai-health has no comparison of component scores between two revisions; it exports both with `git archive`, scans them with the checkout's profile and splits the JSON into components. A full scan takes about 3 s.
 
 ## Components
 
@@ -66,7 +66,7 @@ See [Profile "strict"](#profile-strict). ai-health's default weights (brain meth
 
 ### 5. Bedienung
 
-`scripts/aihealth delta --config .aihealth.toml` (text or `--format json`), `scripts/aihealth scan <dir> --config .aihealth.toml`, `uvx nox -s code-health` (the repository's task runner is nox). `delta` checks changed files only (working tree, `--staged`, or `--base`/`--head`). About 3 s for a full scan, well under a second for a small delta after the first run.
+`scripts/aihealth delta --config .aihealth.toml` (text or `--format json`), `scripts/aihealth scan . --config .aihealth.toml` (or one file), `uvx nox -s code-health` (the repository's task runner is nox). `delta` checks changed files only (working tree, `--staged`, or `--base`/`--head`). About 3 s for a full scan, well under a second for a small delta after the first run.
 
 ### 6. Gate
 

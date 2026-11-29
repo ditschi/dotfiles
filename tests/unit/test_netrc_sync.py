@@ -5,16 +5,16 @@ from __future__ import annotations
 import pytest
 
 from machine_cli.netrc_sync import parse_netrc, replace_tokens
-from test_update_and_env import (
-    _answer,
-    _bw_item,
-    _bw_set_item,
-    _env_machine,
-    _item,
-    _login,
-    _yes_no,
-    machine_system,
+from env_helpers import (
+    answer_env_prompts as _answer,
+    answer_yes_no as _yes_no,
+    bw_item as _bw_item,
+    bw_set_item as _bw_set_item,
+    env_item as _item,
+    env_machine as _env_machine,
+    login_item as _login,
 )
+from update_helpers import machine_system
 
 NOTES = """machine artifactory.example.com
   login {{bw:Work login/username}}

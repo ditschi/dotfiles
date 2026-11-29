@@ -57,6 +57,12 @@ def isolated_machine(tmp_path, monkeypatch):
     return cli, machine
 
 
+def interactive_with_bw(cli, monkeypatch) -> None:
+    """A terminal session with the bw command available."""
+    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
+    monkeypatch.setattr(cli.system, "have", lambda _: True)
+
+
 def test_save_bitwarden_settings_preserves_other_local_exports(tmp_path, monkeypatch):
     _, machine = isolated_machine(tmp_path, monkeypatch)
     path = tmp_path / ".env.local"
@@ -112,8 +118,7 @@ def test_bitwarden_setup_configures_server_and_saves_only_with_consent(
     tmp_path, monkeypatch, save
 ):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     answers = iter([True, save])
     monkeypatch.setattr(cli.system, "prompt_yes_no", lambda *_: next(answers))
     monkeypatch.setattr("builtins.input", lambda *_: "https://vault.example.test")
@@ -151,8 +156,7 @@ def test_bitwarden_setup_keeps_local_file_when_unlock_fails(tmp_path, monkeypatc
     path = tmp_path / ".env.local"
     original = "export BW_SESSION=existing\nexport OTHER=keep\n"
     path.write_text(original)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     monkeypatch.setattr(cli.system, "prompt_yes_no", lambda *_: True)
     monkeypatch.setattr(
         cli.system,
@@ -170,8 +174,7 @@ def test_bitwarden_setup_refreshes_expired_local_session(tmp_path, monkeypatch):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     path = tmp_path / ".env.local"
     path.write_text("export BW_SESSION=expired\n")
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     monkeypatch.setattr(cli.system, "prompt_yes_no", lambda *_: True)
     commands = []
 
@@ -267,8 +270,7 @@ def test_bitwarden_login_captures_token_without_printing(
     tmp_path, monkeypatch, capsys, fail_login
 ):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     monkeypatch.setattr("builtins.input", lambda _: "")
     commands = []
     login = ["bw", "login", "chris@ditschers.de", "--raw"]
@@ -458,8 +460,7 @@ def test_encrypted_key_without_public_file_is_kept(tmp_path, monkeypatch):
 def test_unlock_reuses_a_saved_session_unless_expired(tmp_path, monkeypatch, valid):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     (tmp_path / ".env.local").write_text("export BW_SESSION=saved\n")
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     commands = []
 
     def run(args, **kwargs):
@@ -485,8 +486,7 @@ def test_unlock_prefers_saved_session_when_inherited_env_session_is_stale(
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     (tmp_path / ".env.local").write_text("export BW_SESSION=saved\n")
     monkeypatch.setenv("BW_SESSION", "stale")
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     commands = []
 
     def run(args, **kwargs):
@@ -515,8 +515,7 @@ def test_unlock_prefers_saved_session_when_inherited_env_session_is_stale(
 def test_fresh_unlock_offers_to_save_the_session_once(tmp_path, monkeypatch, answer):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     monkeypatch.delenv("BW_SESSION", raising=False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     questions = []
     monkeypatch.setattr(
         cli.system, "prompt_yes_no", lambda q, d: questions.append(d) or answer
@@ -551,8 +550,7 @@ def test_bitwarden_setup_does_not_prompt_with_a_valid_saved_session(
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     monkeypatch.delenv("BW_SESSION", raising=False)
     (tmp_path / ".env.local").write_text("BW_SESSION=saved-token\n")
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     monkeypatch.setattr(
         cli.system,
         "prompt_yes_no",
@@ -575,8 +573,7 @@ def _setup_with_renewal(tmp_path, monkeypatch, local: str, save_answer: bool):
     monkeypatch.delenv("BW_SESSION", raising=False)
     if local:
         (tmp_path / ".env.local").write_text(local)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     defaults = {}
 
     def prompt(question, default):
@@ -632,8 +629,7 @@ def test_setup_save_question_defaults_to_no_without_a_saved_token(
 def test_unlock_offers_login_when_logged_out(tmp_path, monkeypatch, answer):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     monkeypatch.delenv("BW_SESSION", raising=False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     monkeypatch.setattr("builtins.input", lambda _: "")
     questions = []
     monkeypatch.setattr(
@@ -666,8 +662,7 @@ def test_unlock_offers_login_when_logged_out(tmp_path, monkeypatch, answer):
 def test_unlock_does_not_ask_to_log_in_when_unattended(tmp_path, monkeypatch):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
     monkeypatch.delenv("BW_SESSION", raising=False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     monkeypatch.setattr(
         cli.system, "prompt_yes_no", lambda *_: pytest.fail("no question unattended")
     )
@@ -683,8 +678,7 @@ def test_unlock_does_not_ask_to_log_in_when_unattended(tmp_path, monkeypatch):
 
 def test_bitwarden_setup_defaults_to_the_own_server(tmp_path, monkeypatch):
     cli, machine = isolated_machine(tmp_path, monkeypatch)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(cli.system, "have", lambda _: True)
+    interactive_with_bw(cli, monkeypatch)
     answers = iter([True, False])
     monkeypatch.setattr(cli.system, "prompt_yes_no", lambda *_: next(answers))
     prompts = []

@@ -1,5 +1,6 @@
 """Constants and pure helpers shared by all machine CLI modules."""
 
+# aihealth: disable=primitive_obsession -- log messages and host config fields are plain strings by nature
 from __future__ import annotations
 
 import json
@@ -7,7 +8,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Dict, Mapping, Optional, Sequence
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import yaml
 from rich.console import Console
@@ -114,22 +115,32 @@ def parse_profile_text(text: str) -> Dict[str, object]:
 
     A former `profile:` key is mapped to context and device when they are missing."""
     data = yaml.safe_load(text) or {}
-    context = str(data.get("context") or "")
-    device = str(data.get("device") or "")
-    legacy = str(data.get("profile") or "")
-    if not device and legacy in LEGACY_PROFILES:
-        context, device = LEGACY_PROFILES[legacy]
+    context, device = _context_and_device(data)
     return {
         "context": context,
         "device": device,
-        "features": [str(x) for x in (data.get("features") or [])],
-        "ssh_allow_from": [str(x) for x in (data.get("ssh_allow_from") or [])],
+        "features": _strings(data.get("features")),
+        "ssh_allow_from": _strings(data.get("ssh_allow_from")),
         "ansible": data.get("ansible") is not False,
         # Kept as written; machine_cli/disk_space.py checks the entries.
         "disk_space": list(data.get("disk_space") or []),
         # Kept as written; machine_cli/homelab_node.py resolves the defaults.
         "homelab": dict(data.get("homelab") or {}),
     }
+
+
+def _context_and_device(data: Mapping[str, object]) -> Tuple[str, str]:
+    """context and device as written, else those of a former `profile:` key."""
+    context = str(data.get("context") or "")
+    device = str(data.get("device") or "")
+    legacy = str(data.get("profile") or "")
+    if not device and legacy in LEGACY_PROFILES:
+        return LEGACY_PROFILES[legacy]
+    return context, device
+
+
+def _strings(value: object) -> List[str]:
+    return [str(x) for x in (value or [])]
 
 
 def format_profile_yaml(

@@ -220,6 +220,12 @@ def _unquoted_comment_char(raw: str) -> str | None:
     return None
 
 
+def _is_alias_entry(in_alias: bool, stripped: str) -> bool:
+    if not in_alias or not stripped:
+        return False
+    return not stripped.startswith(("#", ";"))
+
+
 def test_alias_values_are_not_cut_off_by_comment_chars():
     # An unquoted ; or # silently truncates the alias (see 25ea465 regression).
     in_alias = False
@@ -229,7 +235,7 @@ def test_alias_values_are_not_cut_off_by_comment_chars():
         if stripped.startswith("["):
             in_alias = stripped == "[alias]"
             continue
-        if not in_alias or not stripped or stripped.startswith(("#", ";")):
+        if not _is_alias_entry(in_alias, stripped):
             continue
         name, _, raw = stripped.partition("=")
         if _unquoted_comment_char(raw):
@@ -237,15 +243,20 @@ def test_alias_values_are_not_cut_off_by_comment_chars():
     assert bad == [], f"wrap these alias values in double quotes: {bad}"
 
 
+def _resolves(value: str, known: set[str]) -> bool:
+    if value.startswith("!"):
+        return True
+    return value.split()[0] in known
+
+
 def test_plain_aliases_resolve_to_git_command_or_alias():
     aliases = _aliases()
     commands = set(_git("--list-cmds=main,others").stdout.split())
+    known = commands | set(aliases)
     unknown = [
         f"{name} -> {value.split()[0]}"
         for name, value in aliases.items()
-        if not value.startswith("!")
-        and value.split()[0] not in commands
-        and value.split()[0] not in aliases
+        if not _resolves(value, known)
     ]
     assert unknown == []
 

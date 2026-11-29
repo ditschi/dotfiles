@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from update_helpers import HOST_YAML, base_env, load_cli, git_out
+
 
 @pytest.fixture(autouse=True)
 def isolate_machine_environment(monkeypatch):
@@ -126,3 +128,48 @@ def fake_bw(tmp_path: Path):
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return script, store
+
+
+@pytest.fixture
+def update_env(tmp_path: Path, monkeypatch):
+    """A clone of a bare origin as DOTFILES_REPO, plus a second clone to push from."""
+    origin = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    repo = tmp_path / "dotfiles"
+    other = tmp_path / "other"
+    home = base_env(tmp_path, monkeypatch, repo)
+
+    git_out("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp_path)
+    git_out("clone", "-q", str(origin), str(seed), cwd=tmp_path)
+    (seed / "machine/hosts").mkdir(parents=True)
+    (seed / "home").mkdir()
+    (seed / "home/dot_placeholder").write_text("")
+    (seed / "machine/hosts/testhost.yml").write_text(
+        HOST_YAML.format(context="private", device="desktop")
+    )
+    git_out("add", "-A", cwd=seed)
+    git_out("commit", "-q", "-m", "seed", cwd=seed)
+    git_out("push", "-q", "origin", "HEAD:main", cwd=seed)
+    git_out("clone", "-q", str(origin), str(repo), cwd=tmp_path)
+    git_out("clone", "-q", str(origin), str(other), cwd=tmp_path)
+
+    cli = load_cli()
+    monkeypatch.setattr(cli.system, "hostname_short", lambda: "testhost")
+    machine = cli.Machine()
+    # never let a broken fixture fall back to the real checkout (it would git pull)
+    assert machine.repo == repo
+    machine.sync_host_config_from_repo()  # host already in sync before update
+    machine.record_ansible_applied()  # a host that has run Ansible
+
+    calls: list[str] = []
+    monkeypatch.setattr(machine, "run_dotfiles_apply", lambda: calls.append("dotfiles"))
+    monkeypatch.setattr(machine, "run_tools_install", lambda: calls.append("tools"))
+    original_have = cli.system.have
+    monkeypatch.setattr(
+        cli.system, "have", lambda name: name == "mise" or original_have(name)
+    )
+    monkeypatch.setattr(machine, "cmd_env_pull", lambda: calls.append("env") or 0)
+    monkeypatch.setattr(machine, "cmd_apply", lambda _args: calls.append("apply") or 0)
+    # never ask the real sudo from a test
+    monkeypatch.setattr(machine, "authenticate_sudo_for_ansible", lambda _ask: None)
+    return machine, repo, other, home, calls

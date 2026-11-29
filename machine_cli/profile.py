@@ -1,5 +1,7 @@
 """Host config: context, device and features of a host; applied copy; prompts."""
 
+# aihealth: disable=primitive_obsession -- context, device and feature names are plain strings; tests pin the signatures
+
 from __future__ import annotations
 
 import getpass
@@ -319,30 +321,29 @@ class ProfileMixin:
         self.save_host_config_to_repo(context, device, features, allow_from, ansible)
         if changes:
             log("host config changes: " + "; ".join(changes))
-        if (
-            system.is_tty()
-            and not yes
-            and system.prompt_yes_no("Commit now (machine commit)?", False)
-        ):
-            rel = str(path.relative_to(self.repo))
-            # On a new host ~/.gitconfig is not linked yet; this repo uses the private identity.
-            identity = Path(self.repo) / "home/core/.config/git/private.gitconfig"
-            system.run(["git", "-C", str(self.repo), "add", rel])
-            system.run(
-                [
-                    "git",
-                    "-C",
-                    str(self.repo),
-                    "-c",
-                    f"include.path={identity}",
-                    "commit",
-                    "-m",
-                    f"Add/update host config for {system.hostname_short()}",
-                ],
-                check=False,
-            )
+        if _wants_commit(yes):
+            self._commit_host_config(path)
         else:
             log(f"commit and push {path.relative_to(self.repo)} to share the change")
+
+    def _commit_host_config(self, path: Path) -> None:
+        rel = str(path.relative_to(self.repo))
+        # On a new host ~/.gitconfig is not linked yet; this repo uses the private identity.
+        identity = Path(self.repo) / "home/core/.config/git/private.gitconfig"
+        system.run(["git", "-C", str(self.repo), "add", rel])
+        system.run(
+            [
+                "git",
+                "-C",
+                str(self.repo),
+                "-c",
+                f"include.path={identity}",
+                "commit",
+                "-m",
+                f"Add/update host config for {system.hostname_short()}",
+            ],
+            check=False,
+        )
 
     # --- prompts ----------------------------------------------------------------
 
@@ -418,59 +419,103 @@ class ProfileMixin:
 
     def cmd_host(self, args: types.SimpleNamespace) -> int:
         if args.action == "show":
-            repo_path = self.host_config_path()
-            print(f"hostname: {system.hostname_short()}")
-            print(f"applied: {self.applied_host_path}")
-            if self.applied_host_path.is_file():
-                print(self.applied_host_path.read_text(encoding="utf-8"), end="")
-            else:
-                print("(missing)")
-            print(f"repo: {repo_path}")
-            if repo_path.is_file():
-                print(repo_path.read_text(encoding="utf-8"), end="")
-                same = profile_fingerprint(
-                    self.applied_host_path
-                ) == profile_fingerprint(repo_path)
-                print(f"in sync: {same}")
-            else:
-                print("(missing — run: machine host save)")
+            self._show_host()
             return 0
         if args.action == "sync":
             changed = self.sync_host_config_from_repo()
             log("synced" if changed else "already in sync (or no host config)")
             return 0
         if args.action == "save":
-            if not self.applied_host_path.is_file():
-                die("no applied host config; run machine setup first")
-            self.save_host_config_to_repo(
-                self.current_context(),
-                self.current_device(),
-                self.saved_features(),
-                self.saved_ssh_allow_from(),
-                bool(self.applied_host()["ansible"]),
-            )
+            self._save_applied_host_to_repo()
             return 0
         die(f"unknown host action: {args.action}")
         return 1
 
+    def _show_host(self) -> None:
+        repo_path = self.host_config_path()
+        print(f"hostname: {system.hostname_short()}")
+        print(f"applied: {self.applied_host_path}")
+        if self.applied_host_path.is_file():
+            print(self.applied_host_path.read_text(encoding="utf-8"), end="")
+        else:
+            print("(missing)")
+        print(f"repo: {repo_path}")
+        if repo_path.is_file():
+            print(repo_path.read_text(encoding="utf-8"), end="")
+            same = profile_fingerprint(self.applied_host_path) == profile_fingerprint(
+                repo_path
+            )
+            print(f"in sync: {same}")
+        else:
+            print("(missing — run: machine host save)")
+
+    def _save_applied_host_to_repo(self) -> None:
+        if not self.applied_host_path.is_file():
+            die("no applied host config; run machine setup first")
+        self.save_host_config_to_repo(
+            self.current_context(),
+            self.current_device(),
+            self.saved_features(),
+            self.saved_ssh_allow_from(),
+            bool(self.applied_host()["ansible"]),
+        )
+
+
+def _wants_commit(yes: bool) -> bool:
+    """Ask on a terminal, unless --yes, whether to commit the host config now."""
+    if not system.is_tty() or yes:
+        return False
+    return system.prompt_yes_no("Commit now (machine commit)?", False)
+
 
 def host_config_changes(old: dict, new: dict) -> list[str]:
     """Readable differences between two parsed host configs."""
-    changes = []
-    for key in ("context", "device"):
-        if old.get(key) != new.get(key) and new.get(key):
-            changes.append(f"{key} {old.get(key) or '(none)'} -> {new[key]}")
+    return [
+        *_scalar_changes(old, new),
+        *_entry_changes(old, new),
+        *_block_changes(old, new),
+    ]
+
+
+def _scalar_changes(old: dict, new: dict) -> list[str]:
+    """context, device and ansible."""
+    changes = [
+        f"{key} {old.get(key) or '(none)'} -> {new[key]}"
+        for key in ("context", "device")
+        if _replaced(old.get(key), new.get(key))
+    ]
     if old.get("ansible", True) != new.get("ansible", True):
         changes.append(f"ansible {'on' if new.get('ansible', True) else 'off'}")
+    return changes
+
+
+def _entry_changes(old: dict, new: dict) -> list[str]:
+    """Added and removed features and ssh_allow_from hosts."""
+    changes = []
     for key, label in (("features", ""), ("ssh_allow_from", "ssh_allow_from ")):
-        before, after = list(old.get(key) or []), list(new.get(key) or [])
-        added = [x for x in after if x not in before]
-        removed = [x for x in before if x not in after]
-        if added or removed:
-            parts = [f"+ {x}" for x in added] + [f"- {x}" for x in removed]
+        parts = _list_changes(list(old.get(key) or []), list(new.get(key) or []))
+        if parts:
             changes.append(label + ", ".join(parts))
+    return changes
+
+
+def _block_changes(old: dict, new: dict) -> list[str]:
+    """disk_space and homelab, which are only reported as changed."""
+    changes = []
     if (old.get("disk_space") or []) != (new.get("disk_space") or []):
         changes.append("disk_space changed")
     if (old.get("homelab") or {}) != (new.get("homelab") or {}):
         changes.append("homelab changed")
     return changes
+
+
+def _replaced(before: object, after: object) -> bool:
+    """True when a value changed to a new, non-empty one."""
+    return before != after and bool(after)
+
+
+def _list_changes(before: list, after: list) -> list[str]:
+    """`+ x` for each added and `- x` for each removed entry."""
+    added = [f"+ {x}" for x in after if x not in before]
+    removed = [f"- {x}" for x in before if x not in after]
+    return added + removed

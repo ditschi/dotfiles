@@ -74,7 +74,7 @@ Today Ansible has ten local roles (nine feature roles and the model role
 
 | Need | Decision |
 | --- | --- |
-| Telegraf | **Local** `roles/monitoring` (InfluxData apt source, Bitwarden output + `machine/*` fragments). Galaxy `dj-wasabi.telegraf` / `boutetnico.telegraf` possible, but heavier and a worse fit. |
+| Telegraf | **Local** `roles/monitoring` (pinned InfluxData release package, Bitwarden output + `machine/*` fragments). Galaxy `dj-wasabi.telegraf` / `boutetnico.telegraf` possible, but heavier and a worse fit. |
 | Docker | **apt** `docker.io` / `compose-v2`. Later optionally `geerlingguy.docker` or collection `community.docker`. |
 | SSH keys | **Local** `sshd_home` + collection `ansible.posix` (`authorized_key`). |
 | Stylus | **Local** (ex helpers-and-automation). |

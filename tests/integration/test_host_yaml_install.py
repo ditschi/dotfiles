@@ -102,10 +102,18 @@ def test_clean_install_from_versioned_host_yaml_container(host_yaml_container):
     assert host.file("/home/tester/.config/starship.toml").is_symlink
 
 
+TELEGRAF_VERSION = yaml.safe_load(
+    (REPO / "ansible/roles/monitoring/defaults/main.yml").read_text(encoding="utf-8")
+)["monitoring_telegraf_version"]
+
+
 def assert_telegraf_installed_without_output(host):
-    """Telegraf from the InfluxData source; no Bitwarden in CI, so no output."""
-    assert host.package("telegraf").is_installed
-    assert host.file("/etc/apt/sources.list.d/influxdata.sources").exists
+    """Pinned Telegraf release, no InfluxData apt source; no Bitwarden in CI, no output."""
+    telegraf = host.package("telegraf")
+    assert telegraf.is_installed
+    assert telegraf.version == f"{TELEGRAF_VERSION}-1"
+    assert not host.file("/etc/apt/sources.list.d/influxdata.sources").exists
+    assert not host.run("ls /tmp/telegraf.*").rc == 0, "downloaded package left behind"
     default = host.file("/etc/default/telegraf")
     assert default.exists and default.mode == 0o600
     assert not host.file("/etc/telegraf/telegraf.d/00_remote_urls.conf").exists

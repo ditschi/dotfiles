@@ -54,7 +54,7 @@
 - [x] 5.4 Run `scripts/aihealth delta --config .aihealth.toml` and `scripts/aihealth delta --config .aihealth-tests.toml tests`: no changed file gets worse.
 - [x] 5.5 Run `openspec validate telegraf-pinned-deb --strict`.
 - [ ] 5.6 Push the branch and check that `apt-rpi-zero (24.04)`, `apt-rpi-zero (26.04)` and `apt-home-laptop` pass. Re-run them at least twice to show that the intermittent failure is gone.
-- [ ] 5.7 Review the branch diff against main with a fresh reviewer (`/code-review` or a review subagent), because the change touches a shared Ansible role and the integration test helpers, and fix the findings before archive.
+- [x] 5.7 Review the branch diff against main with a fresh reviewer (`/code-review` or a review subagent), because the change touches a shared Ansible role and the integration test helpers, and fix the findings before archive.
 
 ## Workflow follow-up
 

@@ -6,16 +6,17 @@
 - name: Install the pinned Telegraf release
   when: ansible_facts.os_family == "Debian"
   block:
-    # With the status: a removed package keeps its version while its config files stay.
+    # With the status: a removed package keeps its version while its config files stay;
+    # db:Status-Status is "installed" also for a held package.
     - name: Look up the installed Telegraf version
-      ansible.builtin.command: dpkg-query -W -f=${Status}|${Version} telegraf
+      ansible.builtin.command: dpkg-query -W -f=${db:Status-Status}|${Version} telegraf
       register: monitoring_telegraf_installed
       changed_when: false
       failed_when: false
       check_mode: false
 
     - name: Download, verify and install Telegraf {{ monitoring_telegraf_version }}
-      when: monitoring_telegraf_installed.stdout != 'install ok installed|' ~ monitoring_telegraf_version ~ '-1'
+      when: monitoring_telegraf_installed.stdout != 'installed|' ~ monitoring_telegraf_version ~ '-1'
       block:
         - name: Look up the dpkg architecture
           ansible.builtin.command: dpkg --print-architecture

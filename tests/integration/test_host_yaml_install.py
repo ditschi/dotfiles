@@ -113,7 +113,8 @@ def assert_telegraf_installed_without_output(host):
     assert telegraf.is_installed
     assert telegraf.version == f"{TELEGRAF_VERSION}-1"
     assert not host.file("/etc/apt/sources.list.d/influxdata.sources").exists
-    assert not host.run("ls /tmp/telegraf.*").rc == 0, "downloaded package left behind"
+    # -d: the root-owned 0700 directory itself; listing its contents would fail anyway
+    assert host.run("ls -d /tmp/telegraf.*").rc != 0, "downloaded package left behind"
     default = host.file("/etc/default/telegraf")
     assert default.exists and default.mode == 0o600
     assert not host.file("/etc/telegraf/telegraf.d/00_remote_urls.conf").exists

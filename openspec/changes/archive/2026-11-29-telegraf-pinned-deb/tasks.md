@@ -58,6 +58,8 @@
 
 ## Workflow follow-up
 
+- 5.6 was archived open (owner decision, 2026-11-29): the three APT jobs passed once on PR #7 (`9a9c7cf`); the APT jobs on main provide the repeated runs.
+
 - Owner: install the Renovate GitHub App on `ditschi/dotfiles`.
 - Owner: run the manual cleanup from the design's Migration Plan on `ditschi-ThinkPad-L13-Yoga-Gen-2` and `contabo`, then `machine apply`.
 - Separate change: scheduled GitHub workflow that runs `mise lock` and opens a pull request.

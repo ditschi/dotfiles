@@ -1,46 +1,43 @@
 ---
 # Role gated at playbook level (workstation.yml). Tasks assume monitoring feature.
 
-- name: Install telegraf from the InfluxData source
+# The pinned release package, not the InfluxData apt source: its CDN serves InRelease and
+# Packages from different publishes for days, which fails every apt update on the host.
+- name: Install the pinned Telegraf release
   when: ansible_facts.os_family == "Debian"
   block:
-    - name: Install the InfluxData signing key
-      ansible.builtin.copy:
-        src: influxdata-archive.asc
-        dest: "{{ monitoring_keyring }}"
-        mode: "0644"
-      register: monitoring_key_file
-
-    - name: Add the InfluxData source
-      ansible.builtin.template:
-        src: influxdata.sources.j2
-        dest: "{{ monitoring_source }}"
-        mode: "0644"
-      register: monitoring_source_file
-
-    - name: Look up the telegraf candidate
-      ansible.builtin.command: apt-cache policy telegraf
-      environment:
-        LC_ALL: C
-      register: monitoring_candidate
+    # With the status: a removed package keeps its version while its config files stay;
+    # db:Status-Status is "installed" also for a held package.
+    - name: Look up the installed Telegraf version
+      ansible.builtin.command: dpkg-query -W -f=${db:Status-Status}|${Version} telegraf
+      register: monitoring_telegraf_installed
       changed_when: false
+      failed_when: false
       check_mode: false
 
-    # Without cache_valid_time: a fresh cache from before the source was added has no InfluxData lists.
-    - name: Refresh the apt cache for the InfluxData source
-      ansible.builtin.apt:
-        update_cache: true
-      when: monitoring_source_changed | bool or monitoring_no_candidate | bool
-      vars:
-        monitoring_source_changed: "{{ monitoring_key_file is changed or monitoring_source_file is changed }}"
-        monitoring_no_candidate: >-
-          {{ 'Candidate:' not in monitoring_candidate.stdout
-             or 'Candidate: (none)' in monitoring_candidate.stdout }}
+    - name: Download, verify and install Telegraf {{ monitoring_telegraf_version }}
+      when: monitoring_telegraf_installed.stdout != 'installed|' ~ monitoring_telegraf_version ~ '-1'
+      block:
+        - name: Look up the dpkg architecture
+          ansible.builtin.command: dpkg --print-architecture
+          register: monitoring_telegraf_dpkg_arch
+          changed_when: false
+          check_mode: false
 
-    - name: Install telegraf
-      ansible.builtin.apt:
-        name: telegraf
-        state: present
+        - name: Fetch the Telegraf package
+          ansible.builtin.include_tasks: fetch_telegraf.yml
+          vars:
+            monitoring_telegraf_arch: "{{ monitoring_telegraf_dpkg_arch.stdout }}"
+
+        - name: Install the Telegraf package
+          ansible.builtin.apt:
+            deb: "{{ monitoring_telegraf_deb }}"
+      always:
+        - name: Remove the downloaded Telegraf package
+          ansible.builtin.file:
+            path: "{{ monitoring_telegraf_tmp.path }}"
+            state: absent
+          when: monitoring_telegraf_tmp.path is defined
 
 - name: Ensure telegraf config directories
   ansible.builtin.file:

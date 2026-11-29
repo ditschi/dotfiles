@@ -33,7 +33,7 @@
   - Update the docstring.
   - Update the HTTPS comment in `tests/integration/conftest.py` that names InfluxData.
   - Verify: `pytest tests/integration -q -n 2 -m apt` and `pytest tests/integration -q -m apt_gnome` pass locally (Docker), including `assert_second_apply_is_idempotent`.
-- [ ] 3.2 Add `renovate.json`:
+- [x] 3.2 Add `renovate.json`:
   - Extend `config:recommended`.
   - Add a regex `customManagers` entry for `ansible/roles/monitoring/defaults/main.yml` that reads the annotation from 2.1.
   - Set `"mise": {"enabled": false}`.

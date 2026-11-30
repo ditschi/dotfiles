@@ -4,7 +4,8 @@ import pytest
 import testinfra
 
 from conftest import TEST_HOSTS, host_env, run_checked, running_container
-from test_profile_containers import ANTIDOTE_STUB, BASH_TTY_NOISE, STUB_ENV
+from shell_startup import assert_bash_startup_clean, assert_zsh_startup_clean
+from test_profile_containers import ANTIDOTE_STUB, STUB_ENV
 
 JOB_STUB = (
     "env -u DOTFILES_REPO bash -c "
@@ -68,16 +69,9 @@ def test_shells_use_the_linked_checkout(checkout_elsewhere):
     host.run_test(ANTIDOTE_STUB)
 
     zsh = host.run(f"{STUB_ENV} TERM=xterm zsh -i -c 'print -r -- \"$DOTFILES_REPO\"'")
-    assert zsh.rc == 0, zsh.stderr
-    assert zsh.stderr == "", f"zsh startup wrote to stderr:\n{zsh.stderr}"
+    assert_zsh_startup_clean(zsh)
     assert zsh.stdout.strip().splitlines()[-1] == "/dotfiles"
 
     bash = host.run("TERM=xterm bash -i -c 'echo \"$DOTFILES_REPO\"'")
-    assert bash.rc == 0, bash.stderr
-    errors = [
-        line
-        for line in bash.stderr.splitlines()
-        if not any(noise in line for noise in BASH_TTY_NOISE)
-    ]
-    assert errors == [], "bash startup wrote to stderr:\n" + "\n".join(errors)
+    assert_bash_startup_clean(bash)
     assert bash.stdout.strip().splitlines()[-1] == "/dotfiles"

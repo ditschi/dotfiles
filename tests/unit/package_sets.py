@@ -64,25 +64,43 @@ def _allowed(host: dict) -> Set[str]:
     return set(kept)
 
 
-def resolve_packages(host: dict, variables: dict | None = None) -> List[str]:
-    variables = variables or load_group_vars()
-    features_set = _allowed(host)
+LAPTOP_FEATURES = {"lid-switch", "power-profile-switch", "battery-charge-limit"}
+
+
+def _base_packages(host: dict, variables: dict) -> List[str]:
     if host["hw_pi_zero"]:
-        packages = list(variables["packages_rpi_zero"])
-    else:
-        packages = list(variables["packages_base"])
-    if not host["hw_pi_zero"] and host["device"] != "container":
+        return list(variables["packages_rpi_zero"])
+    packages = list(variables["packages_base"])
+    if host["device"] != "container":
         packages.extend(variables["packages_host"])
-    if host["context"] == "work":
-        packages.extend(variables["packages_work"])
+    return packages
+
+
+def _features_with_hardware(host: dict) -> Set[str]:
+    """The allowed features the host's hardware can use."""
+    features_set = _allowed(host)
     if not host["hw_laptop"]:
-        features_set -= {"lid-switch", "power-profile-switch", "battery-charge-limit"}
+        features_set -= LAPTOP_FEATURES
     if host["hw_pi"]:
         features_set -= {"zram-swap"}
+    return features_set
+
+
+def resolve_packages(host: dict, variables: dict | None = None) -> List[str]:
+    variables = variables or load_group_vars()
+    packages = _base_packages(host, variables)
+    if host["context"] == "work":
+        packages.extend(variables["packages_work"])
+    features_set = _features_with_hardware(host)
     for feature, feature_packages in variables["packages_by_feature"].items():
         if feature in features_set:
             packages.extend(feature_packages)
     return sorted(set(packages))
+
+
+def _has_smart_disks(host: dict) -> bool:
+    bare_metal = not (host["hw_virtual"] or host["hw_pi"])
+    return bare_metal and not host.get("influx_telegraf_config_base")
 
 
 def resolve_monitoring(host: dict) -> List[str]:
@@ -90,19 +108,12 @@ def resolve_monitoring(host: dict) -> List[str]:
     features_set = _allowed(host)
     if "monitoring" not in features_set:
         return []
-    names = ["machine/base"]
-    if host["hw_laptop"]:
-        names.append("machine/laptop")
-    if host["hw_pi"]:
-        names.append("machine/pi")
-    if host["device"] == "server" and not host["hw_pi"]:
-        names.append("machine/server")
-    if (
-        not host["hw_virtual"]
-        and not host["hw_pi"]
-        and not host.get("influx_telegraf_config_base")
-    ):
-        names.append("machine/smart")
-    if "docker" in features_set:
-        names.append("machine/docker")
-    return names
+    parts = [
+        (True, "machine/base"),
+        (host["hw_laptop"], "machine/laptop"),
+        (host["hw_pi"], "machine/pi"),
+        (host["device"] == "server" and not host["hw_pi"], "machine/server"),
+        (_has_smart_disks(host), "machine/smart"),
+        ("docker" in features_set, "machine/docker"),
+    ]
+    return [name for wanted, name in parts if wanted]

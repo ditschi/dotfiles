@@ -28,3 +28,12 @@ def offline_machine(monkeypatch, name: str, path: Path, hostname: str):
     monkeypatch.setattr(cli.system, "is_tty", lambda: False)
     monkeypatch.setattr(cli.system, "hostname_short", lambda: hostname)
     return cli, cli.Machine()
+
+
+def fake_checkout(path: Path) -> Path:
+    """A minimal dotfiles checkout that `machine repo` accepts."""
+    (path / ".git").mkdir(parents=True)
+    (path / "home").mkdir()
+    (path / "machine_cli").mkdir()
+    (path / "machine_cli/machine").write_text("#!/bin/sh\n")
+    return path

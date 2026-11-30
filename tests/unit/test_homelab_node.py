@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from machine_loader import load_machine_module
+from machine_loader import offline_machine
 from package_sets import REPO
 
 from machine_cli import homelab_node  # noqa: E402
@@ -113,11 +113,9 @@ def homelab_machine(
     )
     monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    cli = load_machine_module("machine_homelab", MACHINE)
-    monkeypatch.setattr(cli.system, "in_docker", lambda: False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: False)
-    monkeypatch.setattr(cli.system, "hostname_short", lambda: "privatecloud")
-    machine = cli.Machine()
+    cli, machine = offline_machine(
+        monkeypatch, "machine_homelab", MACHINE, "privatecloud"
+    )
     applied.parent.mkdir(parents=True, exist_ok=True)
     applied.write_text(
         "---\ncontext: private\ndevice: server\nfeatures:\n"

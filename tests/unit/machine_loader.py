@@ -19,3 +19,12 @@ def load_machine_module(name: str, path: Path) -> ModuleType:
         sys.modules.pop(name, None)
         raise
     return module
+
+
+def offline_machine(monkeypatch, name: str, path: Path, hostname: str):
+    """Load the CLI as `name` and build a Machine that is no tty, not in Docker, on `hostname`."""
+    cli = load_machine_module(name, path)
+    monkeypatch.setattr(cli.system, "in_docker", lambda: False)
+    monkeypatch.setattr(cli.system, "is_tty", lambda: False)
+    monkeypatch.setattr(cli.system, "hostname_short", lambda: hostname)
+    return cli, cli.Machine()

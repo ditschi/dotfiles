@@ -1,0 +1,17 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "mise": {
+    "enabled": false
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pinned Telegraf release of the monitoring role",
+      "managerFilePatterns": ["/^ansible/roles/monitoring/defaults/main\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) extractVersion=(?<extractVersion>\\S+)\\nmonitoring_telegraf_version: \"(?<currentValue>[^\"]+)\""
+      ]
+    }
+  ]
+}

@@ -103,11 +103,14 @@ def test_setup_writes_the_repo_host_file_without_asking(tmp_path, monkeypatch, y
     )
     host_file = machine.host_config_path()
     host_file.write_text(
-        cli_mod.format_profile_yaml("private", "desktop", ["zsh-full"], [])
+        cli_mod.format_profile_yaml(
+            cli_mod.HostConfig("private", "desktop", ["zsh-full"], [])
+        )
     )
 
     machine.persist_host_config(
-        "private", "desktop", ["zsh-full", "thunderbird"], [], yes=yes
+        cli_mod.HostConfig("private", "desktop", ["zsh-full", "thunderbird"], []),
+        yes=yes,
     )
 
     assert "thunderbird" in host_file.read_text()
@@ -126,7 +129,9 @@ def test_setup_commit_uses_the_private_identity_of_the_repo(tmp_path, monkeypatc
     ran = []
     monkeypatch.setattr(cli_mod.system, "run", lambda cmd, **kw: ran.append(cmd))
 
-    machine.persist_host_config("work", "desktop", ["zsh-full"], [], yes=False)
+    machine.persist_host_config(
+        cli_mod.HostConfig("work", "desktop", ["zsh-full"], []), yes=False
+    )
 
     commit = next(cmd for cmd in ran if "commit" in cmd)
     identity = Path(repo) / "home/core/.config/git/private.gitconfig"
@@ -135,7 +140,9 @@ def test_setup_commit_uses_the_private_identity_of_the_repo(tmp_path, monkeypatc
 
 def test_setup_writes_no_repo_host_file_in_a_container(tmp_path, monkeypatch):
     cli_mod, machine, _repo = machine_env(tmp_path, monkeypatch)
-    machine.persist_host_config("", "container", ["zsh-full"], [], yes=True)
+    machine.persist_host_config(
+        cli_mod.HostConfig("", "container", ["zsh-full"], []), yes=True
+    )
     assert not machine.host_config_path().exists()
 
 
@@ -146,7 +153,7 @@ def test_setup_keeps_ansible_false_from_the_host_config(tmp_path, monkeypatch):
         "---\ncontext: work\ndevice: desktop\nansible: false\nfeatures:\n  - zsh-full\n"
     )
     machine.persist_host_config(
-        "work", "desktop", ["zsh-full", "kerberos"], [], yes=True
+        cli_mod.HostConfig("work", "desktop", ["zsh-full", "kerberos"], []), yes=True
     )
     text = (repo / "machine/hosts/testhost.yml").read_text()
     assert "ansible: false" in text and "kerberos" in text
@@ -172,8 +179,10 @@ def _fresh_setup(tmp_path, monkeypatch, repo_config: str, **args):
     monkeypatch.setattr(
         machine,
         "persist_host_config",
-        lambda context, device, features, allow_from, yes: written.update(
-            device=device, features=features, allow_from=allow_from
+        lambda config, yes: written.update(
+            device=config.device,
+            features=config.features,
+            allow_from=config.ssh_allow_from,
         ),
     )
     setup_args = dict(

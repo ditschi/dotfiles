@@ -8,7 +8,7 @@ import os
 import types
 
 from . import steps, system
-from .core import CONTEXTS, DEVICES, die, parse_profile_file
+from .core import CONTEXTS, DEVICES, HostConfig, die, parse_profile_file
 
 
 def log(message: str) -> None:
@@ -138,7 +138,8 @@ class SetupMixin:
             f"(context={plan.context or 'none'}, device={plan.device})"
         )
         self.persist_host_config(
-            plan.context, plan.device, plan.features, plan.allow_from, yes=yes
+            HostConfig(plan.context, plan.device, plan.features, plan.allow_from),
+            yes=yes,
         )
 
     def _run_setup_steps(self, args: types.SimpleNamespace, plan: _SetupPlan) -> int:

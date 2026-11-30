@@ -14,10 +14,12 @@ from package_sets import REPO
 def test_format_and_fingerprint_roundtrip(tmp_path: Path):
     cli = load_cli()
     text = cli.format_profile_yaml(
-        "private",
-        "server",
-        ["zsh-full", "docker", "monitoring"],
-        ["laptop1", "laptop2"],
+        cli.HostConfig(
+            "private",
+            "server",
+            ["zsh-full", "docker", "monitoring"],
+            ["laptop1", "laptop2"],
+        )
     )
     path = tmp_path / "h.yml"
     path.write_text(text, encoding="utf-8")
@@ -67,7 +69,7 @@ def test_save_host_config_to_repo(tmp_path: Path, monkeypatch):
 
     machine = cli_mod.Machine()
     path = machine.save_host_config_to_repo(
-        "private", "server", ["zsh-full", "monitoring"], ["laptop1"]
+        cli_mod.HostConfig("private", "server", ["zsh-full", "monitoring"], ["laptop1"])
     )
     assert path == repo / "machine/hosts/box1.yml"
     assert "monitoring" in path.read_text(encoding="utf-8")
@@ -247,7 +249,7 @@ def test_update_applies_the_repo_profile_with_a_notice(tmp_path, monkeypatch):
     )  # hand-edited copy
     machine.host_config_path().write_text(
         cli_mod.format_profile_yaml(
-            "private", "desktop", ["zsh-full", "thunderbird"], []
+            cli_mod.HostConfig("private", "desktop", ["zsh-full", "thunderbird"], [])
         )
     )
 
@@ -261,7 +263,7 @@ def test_update_check_lists_incoming_host_config_changes(tmp_path, monkeypatch):
     machine.write_profile("private", "desktop", ["zsh-full"], [])
     rel = str(machine.host_config_path().relative_to(repo))
     upstream = cli_mod.format_profile_yaml(
-        "private", "desktop", ["zsh-full", "thunderbird"], []
+        cli_mod.HostConfig("private", "desktop", ["zsh-full", "thunderbird"], [])
     )
 
     def run(args, **_kw):

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import getpass
 import os
 import re
@@ -29,6 +30,7 @@ from .core import (
     warn,
     parse_profile_file,
     parse_profile_text,
+    HostConfig,
     format_profile_yaml,
     profile_fingerprint,
 )
@@ -176,13 +178,15 @@ class ProfileMixin:
         self.ensure_dirs()
         self.applied_host_path.write_text(
             format_profile_yaml(
-                str(data["context"]),
-                str(data["device"]),
-                list(data["features"]),
-                list(data["ssh_allow_from"]),
-                bool(data["ansible"]),
-                list(data["disk_space"]),
-                dict(data["homelab"]),
+                HostConfig(
+                    str(data["context"]),
+                    str(data["device"]),
+                    list(data["features"]),
+                    list(data["ssh_allow_from"]),
+                    bool(data["ansible"]),
+                    list(data["disk_space"]),
+                    dict(data["homelab"]),
+                )
             ),
             encoding="utf-8",
         )
@@ -196,7 +200,6 @@ class ProfileMixin:
         device: str,
         features: Sequence[str],
         ssh_allow_from: Optional[Sequence[str]] = None,
-        ansible: Optional[bool] = None,
     ) -> None:
         """Write the applied host config."""
         self.ensure_dirs()
@@ -205,15 +208,16 @@ class ProfileMixin:
             if ssh_allow_from is not None
             else self.saved_ssh_allow_from()
         )
-        ansible = self.saved_ansible() if ansible is None else ansible
         text = format_profile_yaml(
-            context,
-            device,
-            features,
-            allow,
-            ansible,
-            self.saved_disk_space(),
-            self.saved_homelab(),
+            HostConfig(
+                context,
+                device,
+                features,
+                allow,
+                self.saved_ansible(),
+                self.saved_disk_space(),
+                self.saved_homelab(),
+            )
         )
         self.applied_host_path.write_text(text, encoding="utf-8")
         self.applied_host_path.chmod(0o600)
@@ -223,13 +227,11 @@ class ProfileMixin:
 
     def save_host_config_to_repo(
         self,
-        context: str,
-        device: str,
-        features: Sequence[str],
-        ssh_allow_from: Sequence[str],
-        ansible: bool = True,
+        config: HostConfig,
         hostname: Optional[str] = None,
     ) -> Path:
+        """Write `config` to the host's file; disk_space and homelab of `config` are
+        ignored: the file keeps its own entries, a new file takes those of the applied copy."""
         self.host_configs_dir.mkdir(parents=True, exist_ok=True)
         path = self.host_config_path(hostname)
         if path.is_file():
@@ -240,7 +242,7 @@ class ProfileMixin:
             homelab = {} if hostname else self.saved_homelab()
         path.write_text(
             format_profile_yaml(
-                context, device, features, ssh_allow_from, ansible, disk_space, homelab
+                dataclasses.replace(config, disk_space=disk_space, homelab=homelab)
             ),
             encoding="utf-8",
         )
@@ -290,35 +292,29 @@ class ProfileMixin:
 
     def persist_host_config(
         self,
-        context: str,
-        device: str,
-        features: Sequence[str],
-        allow_from: Sequence[str],
+        config: HostConfig,
         *,
         yes: bool,
     ) -> None:
         """The repository host config is the only source: write the selection there
         (no question, also with --yes); only committing stays an explicit offer."""
-        if device == "container" or system.in_docker():
+        if config.device == "container" or system.in_docker():
             return
         path = self.host_config_path()
-        ansible = self.saved_ansible()
-        new_text = format_profile_yaml(
-            context,
-            device,
-            features,
-            allow_from,
-            ansible,
-            self.saved_disk_space(),
-            self.saved_homelab(),
+        config = dataclasses.replace(
+            config,
+            ansible=self.saved_ansible(),
+            disk_space=self.saved_disk_space(),
+            homelab=self.saved_homelab(),
         )
+        new_text = format_profile_yaml(config)
         old_text = path.read_text(encoding="utf-8") if path.is_file() else ""
         if old_text == new_text:
             return
         changes = host_config_changes(
             parse_profile_text(old_text), parse_profile_text(new_text)
         )
-        self.save_host_config_to_repo(context, device, features, allow_from, ansible)
+        self.save_host_config_to_repo(config)
         if changes:
             log("host config changes: " + "; ".join(changes))
         if _wants_commit(yes):
@@ -453,11 +449,13 @@ class ProfileMixin:
         if not self.applied_host_path.is_file():
             die("no applied host config; run machine setup first")
         self.save_host_config_to_repo(
-            self.current_context(),
-            self.current_device(),
-            self.saved_features(),
-            self.saved_ssh_allow_from(),
-            bool(self.applied_host()["ansible"]),
+            HostConfig(
+                self.current_context(),
+                self.current_device(),
+                self.saved_features(),
+                self.saved_ssh_allow_from(),
+                bool(self.applied_host()["ansible"]),
+            )
         )
 
 

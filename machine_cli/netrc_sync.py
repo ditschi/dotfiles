@@ -12,7 +12,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import system
 from .core import ENV_GROUPS, log, warn, write_private
-from .env_pull import (
+from .env_parse import parse_reference, reference_value
+from .env_decisions import (
     DECLINED,
     DISCARD,
     FAILED,
@@ -20,8 +21,6 @@ from .env_pull import (
     PUSH,
     PUSHED,
     SKIP,
-    parse_reference,
-    reference_value,
 )
 
 # A reference is one token although item names contain spaces.

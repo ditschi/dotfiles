@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from gpg_helpers import fingerprints
 from package_sets import ANSIBLE
 
 ROLE = ANSIBLE / "roles/monitoring"
@@ -25,18 +26,7 @@ FINGERPRINT = "24C975CBA61A024EE1B631787C3D57159FC2F927"  # pragma: allowlist se
 
 
 def test_pinned_key_has_the_influxdata_fingerprint(tmp_path):
-    result = subprocess.run(
-        ["gpg", "--show-keys", "--with-colons", str(KEY)],
-        env={**os.environ, "GNUPGHOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    primary = [
-        line.split(":")[9]
-        for line in result.stdout.splitlines()
-        if line.startswith("fpr:")
-    ][0]
+    primary = fingerprints(KEY, tmp_path)[0]
     assert primary == FINGERPRINT
 
 

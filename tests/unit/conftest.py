@@ -173,3 +173,22 @@ def update_env(tmp_path: Path, monkeypatch):
     # never ask the real sudo from a test
     monkeypatch.setattr(machine, "authenticate_sudo_for_ansible", lambda _ask: None)
     return machine, repo, other, home, calls
+
+
+@pytest.fixture
+def work_net_state(tmp_path: Path, monkeypatch):
+    """Keep the failure guard of work-net in tmp_path (the work-net test modules use it)."""
+    monkeypatch.setenv("WORK_NET_STATE_DIR", str(tmp_path / "state"))
+
+
+@pytest.fixture
+def wn(work_net_state, tmp_path: Path, monkeypatch):
+    """The work-net module, loaded fresh, with no session bus and notifications collected."""
+    from work_net_helpers import load_work_net
+
+    module = load_work_net()
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    notes: list[str] = []
+    monkeypatch.setattr(module, "notify", lambda summary, body: notes.append(body))
+    module.notes = notes
+    return module

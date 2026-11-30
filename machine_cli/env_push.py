@@ -8,12 +8,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import system
 from .core import log, warn
-from .env_pull import (
+from .env_parse import (
     ASSIGNMENT,
-    DECLINED,
-    FAILED,
-    NOTHING_TO_PUSH,
-    PUSHED,
     assignment_parts,
     is_sourced,
     item_lines,
@@ -22,6 +18,7 @@ from .env_pull import (
     parse_reference,
     same_line,
 )
+from .env_decisions import DECLINED, FAILED, NOTHING_TO_PUSH, PUSHED
 
 ADD = "add"
 CHANGE = "change"

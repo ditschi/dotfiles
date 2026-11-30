@@ -1,5 +1,7 @@
 """Thin `bw` client: login/unlock, local settings, item get/upsert."""
 
+# aihealth: disable=primitive_obsession -- bw status, URLs, tokens and env settings are plain strings and dicts
+
 from __future__ import annotations
 
 import json
@@ -33,6 +35,109 @@ INFLUX_KEYS = {
     "INFLUXDB_USER_PASSWORD": "influx_password",  # pragma: allowlist secret
     "INFLUXDB_DB": "influx_database",
 }
+
+
+CERTIFICATE_ERRORS = (
+    "unable_to_get_issuer_cert",
+    "unable to get local issuer certificate",
+    "self_signed_cert",
+    "self signed certificate",
+)
+NETWORK_ERRORS = ("enotfound", "econnrefused", "etimedout", "eai_again")
+CA_BUNDLE = Path("/etc/ssl/certs/ca-certificates.crt")
+
+
+NO_RETRY = ("", "", "")
+
+
+def _ca_bundle_retry(certificate_error: bool) -> tuple[str, str, str]:
+    if not certificate_error or os.environ.get("NODE_EXTRA_CA_CERTS"):
+        return NO_RETRY
+    if not CA_BUNDLE.is_file():
+        return NO_RETRY
+    return (
+        "NODE_EXTRA_CA_CERTS",
+        str(CA_BUNDLE),
+        "Bitwarden reported a certificate trust error. "
+        "Retry using Ubuntu's CA bundle (TLS verification stays enabled)?",
+    )
+
+
+def _proxy_retry(network_error: bool) -> tuple[str, str, str]:
+    if not network_error or os.environ.get("NODE_USE_ENV_PROXY") == "1":
+        return NO_RETRY
+    if not any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy")):
+        return NO_RETRY
+    return (
+        "NODE_USE_ENV_PROXY",
+        "1",
+        "Bitwarden reported a DNS/connection error while an HTTPS proxy "
+        "is configured. Retry with Node environment-proxy support?",
+    )
+
+
+def _bw_retry_setting(
+    certificate_error: bool, network_error: bool
+) -> tuple[str, str, str]:
+    """(environment key, value, question) of a retry worth offering, else empty strings."""
+    retry = _ca_bundle_retry(certificate_error)
+    if retry[0]:
+        return retry
+    return _proxy_retry(network_error)
+
+
+def _parse_bw_status(output: str) -> dict:
+    try:
+        status = json.loads(output)
+    except json.JSONDecodeError:
+        die("cannot read Bitwarden status; local settings were not changed")
+    if not isinstance(status, dict) or status.get("status") not in {
+        "unauthenticated",
+        "locked",
+        "unlocked",
+    }:
+        die("invalid Bitwarden status; local settings were not changed")
+    return status
+
+
+def _with_settings(existing: str, settings: Dict[str, str]) -> str:
+    """`existing` without the old assignments of `settings`, then the new ones."""
+    assignment = re.compile(
+        r"^\s*(?:export\s+)?(BW_SESSION|NODE_EXTRA_CA_CERTS|NODE_USE_ENV_PROXY)="
+    )
+    lines = []
+    for line in existing.splitlines(keepends=True):
+        match = assignment.match(line)
+        if not match or match.group(1) not in settings:
+            lines.append(line)
+    content = "".join(lines)
+    if content and not content.endswith("\n"):
+        content += "\n"
+    return content + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+
+
+def _influx_values(item: dict) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    login = item.get("login") or {}
+    uris = [u.get("uri") for u in login.get("uris") or [] if u.get("uri")]
+    if login.get("password"):
+        values["INFLUX_TOKEN"] = login["password"]
+    if uris:
+        values["INFLUX_URL"] = uris[0]
+    values.update(_influx_fields(item))
+    return values
+
+
+def _influx_fields(item: dict) -> Dict[str, str]:
+    """Custom fields named like the INFLUX_* variables."""
+    values: Dict[str, str] = {}
+    for field in item.get("fields") or []:
+        name = (field.get("name") or "").strip()
+        if name in INFLUX_KEYS and field.get("value"):
+            values[name] = str(field["value"])
+    return values
 
 
 class BwClientMixin:
@@ -86,42 +191,22 @@ class BwClientMixin:
         if not _fresh:
             self.load_local_bitwarden_settings()
         expected = expected or (not _fresh and bool(os.environ.get("BW_SESSION")))
-        if (
-            not _fresh
-            and os.environ.get("BW_SESSION")
-            and not self.bitwarden_session_valid()
-        ):
+        if self._env_session_stale(_fresh):
             if self._prefer_saved_session_when_env_is_stale():
-                self.clear_bitwarden_notice()
-                result = system.run(["bw", "sync"], check=False, capture=True)
-                if result.returncode:
-                    log(
-                        "WARNING: Bitwarden sync failed; check server, network and unlock session"
-                    )
-                    return False
-                return True
+                return self._sync_bitwarden()
             log("saved BW_SESSION is expired or invalid; unlocking again")
             os.environ.pop("BW_SESSION")
         if not os.environ.get("BW_SESSION"):
-            interactive = system.is_tty() and not getattr(self, "unattended", False)
-            if (
-                not system.is_tty()
-                or (expected and not interactive)
-                or (expected and getattr(self, "_bw_renewal_failed", False))
-            ):
-                # No terminal, or this run already tried: do not ask again.
-                if expected:
-                    self.record_bitwarden_notice()
-                return False
-            try:
-                return self._login_or_unlock(allow_login, expected)
-            except (KeyboardInterrupt, EOFError):
-                print(file=sys.stderr)
-                log("Bitwarden login cancelled; continuing without Bitwarden")
-                self._bw_renewal_failed = True
-                if expected:
-                    self.record_bitwarden_notice()
-                return False
+            return self._ask_for_session(allow_login, expected)
+        return self._sync_bitwarden()
+
+    def _env_session_stale(self, fresh: bool) -> bool:
+        if fresh or not os.environ.get("BW_SESSION"):
+            return False
+        return not self.bitwarden_session_valid()
+
+    def _sync_bitwarden(self) -> bool:
+        """Session accepted: clear the notice and sync; False when the sync fails."""
         self.clear_bitwarden_notice()
         result = system.run(["bw", "sync"], check=False, capture=True)
         if result.returncode:
@@ -130,6 +215,31 @@ class BwClientMixin:
             )
             return False
         return True
+
+    def _may_not_ask(self, expected: bool, interactive: bool) -> bool:
+        """No terminal, or this run already tried: do not ask again."""
+        if not system.is_tty():
+            return True
+        if not expected:
+            return False
+        return not interactive or getattr(self, "_bw_renewal_failed", False)
+
+    def _ask_for_session(self, allow_login: bool, expected: bool) -> bool:
+        interactive = system.is_tty() and not getattr(self, "unattended", False)
+        if self._may_not_ask(expected, interactive):
+            return self._notice_if_expected(expected)
+        try:
+            return self._login_or_unlock(allow_login, expected)
+        except (KeyboardInterrupt, EOFError):
+            print(file=sys.stderr)
+            log("Bitwarden login cancelled; continuing without Bitwarden")
+            self._bw_renewal_failed = True
+            return self._notice_if_expected(expected)
+
+    def _notice_if_expected(self, expected: bool) -> bool:
+        if expected:
+            self.record_bitwarden_notice()
+        return False
 
     def _renewed_session(self, session: str) -> None:
         os.environ["BW_SESSION"] = session
@@ -149,42 +259,53 @@ class BwClientMixin:
         """Interactive: log in when needed, then unlock; True after a working sync."""
         status = system.run(["bw", "status"], capture=True, check=False)
         status_text = status.stdout or ""
-        logged_out = "unauthenticated" in status_text.lower()
-        if logged_out and expected:
-            # Bitwarden was set up: log in at once, with the configured server.
-            allow_login = True
-        if logged_out and not allow_login:
-            # `bw unlock` cannot work without a login; ask instead of failing.
-            if getattr(self, "unattended", False) or not system.prompt_yes_no(
-                "Bitwarden is not logged in. Log in now?", True
-            ):
-                log(
-                    "WARNING: Bitwarden is not logged in; environment sync "
-                    "skipped (run machine env pull)"
-                )
+        if "unauthenticated" in status_text.lower():
+            # Expected: Bitwarden was set up, so log in at once with the configured server.
+            needs_ask = not (allow_login or expected)
+            if needs_ask and not self._offer_login(status_text):
                 return False
-            try:
-                server = json.loads(status_text).get("serverUrl") or ""
-            except json.JSONDecodeError:
-                server = ""
-            self.ask_bitwarden_server(server)
-            allow_login = True
-        if allow_login and logged_out:
-            log("Bitwarden login")
-            default_email = os.environ.get("BW_EMAIL") or DEFAULT_BW_EMAIL
-            email = input(f"Bitwarden account email [{default_email}]: ").strip()
-            result = system.run(
-                ["bw", "login", email or default_email, "--raw"],
-                interactive_stdout=True,
-                check=False,
+            outcome = self._bw_login(expected)
+            if outcome is not None:
+                return outcome
+        return self._bw_unlock(expected)
+
+    def _offer_login(self, status_text: str) -> bool:
+        """`bw unlock` cannot work without a login; ask instead of failing."""
+        if getattr(self, "unattended", False) or not system.prompt_yes_no(
+            "Bitwarden is not logged in. Log in now?", True
+        ):
+            log(
+                "WARNING: Bitwarden is not logged in; environment sync "
+                "skipped (run machine env pull)"
             )
-            if result.returncode != 0:
-                log("WARNING: Bitwarden login failed; environment sync skipped")
-                return self._failed_renewal(expected)
-            session = (result.stdout or "").strip()
-            if session:
-                self._renewed_session(session)
-                return self.unlock_bitwarden(_fresh=True, expected=expected)
+            return False
+        try:
+            server = json.loads(status_text).get("serverUrl") or ""
+        except json.JSONDecodeError:
+            server = ""
+        self.ask_bitwarden_server(server)
+        return True
+
+    def _bw_login(self, expected: bool) -> Optional[bool]:
+        """`bw login`; the result of the run, or None when no session came back."""
+        log("Bitwarden login")
+        default_email = os.environ.get("BW_EMAIL") or DEFAULT_BW_EMAIL
+        email = input(f"Bitwarden account email [{default_email}]: ").strip()
+        result = system.run(
+            ["bw", "login", email or default_email, "--raw"],
+            interactive_stdout=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            log("WARNING: Bitwarden login failed; environment sync skipped")
+            return self._failed_renewal(expected)
+        session = (result.stdout or "").strip()
+        if not session:
+            return None
+        self._renewed_session(session)
+        return self.unlock_bitwarden(_fresh=True, expected=expected)
+
+    def _bw_unlock(self, expected: bool) -> bool:
         log("unlocking Bitwarden")
         result = system.run(
             ["bw", "unlock", "--raw"], interactive_stdout=True, check=False
@@ -199,21 +320,8 @@ class BwClientMixin:
     def require_bitwarden(self) -> bool:
         """Explicit commands: report what is missing and offer to set it up."""
         interactive = system.is_tty() and not getattr(self, "unattended", False)
-        if not system.have("bw"):
-            if not interactive:
-                log(
-                    "Bitwarden CLI (bw) is not installed; run `machine env pull` "
-                    "in a terminal to install and set it up"
-                )
-                return False
-            if (
-                not system.prompt_yes_no(
-                    "Bitwarden CLI (bw) is not installed. Install it now?", True
-                )
-                or not self.ensure_bitwarden_cli()
-            ):
-                log("Bitwarden CLI not installed; nothing done")
-                return False
+        if not system.have("bw") and not self._install_bw_cli(interactive):
+            return False
         self.load_local_bitwarden_settings()
         if self.bitwarden_session_valid():
             return True
@@ -233,6 +341,24 @@ class BwClientMixin:
             return False
         log("Bitwarden is installed but not logged in/unlocked yet")
         return self.setup_bitwarden()
+
+    def _install_bw_cli(self, interactive: bool) -> bool:
+        """Offer to install a missing `bw`; False (logged) when it stays missing."""
+        if not interactive:
+            log(
+                "Bitwarden CLI (bw) is not installed; run `machine env pull` "
+                "in a terminal to install and set it up"
+            )
+            return False
+        if (
+            not system.prompt_yes_no(
+                "Bitwarden CLI (bw) is not installed. Install it now?", True
+            )
+            or not self.ensure_bitwarden_cli()
+        ):
+            log("Bitwarden CLI not installed; nothing done")
+            return False
+        return True
 
     def load_local_bitwarden_settings(self) -> None:
         """Export BW_SESSION and CA/proxy settings from ~/.env.local (env wins)."""
@@ -300,22 +426,9 @@ class BwClientMixin:
             return False
 
     def setup_bitwarden(self) -> bool:
-        if system.have("bw"):
-            self.load_local_bitwarden_settings()
-            if self.bitwarden_session_valid():
-                return True
-        if getattr(self, "unattended", False) or not system.is_tty():
-            log(
-                "Bitwarden setup skipped (non-interactive); run machine setup to log in"
-            )
-            return False
-        if not system.have("bw"):
-            log("WARNING: Bitwarden CLI unavailable; login setup skipped")
-            return False
-        if not system.prompt_yes_no("Configure Bitwarden and log in now?", False):
-            log("Bitwarden setup skipped")
-            return False
-
+        skipped = self._setup_skipped()
+        if skipped is not None:
+            return skipped
         self.load_local_bitwarden_settings()
         # Saved before: the save question defaults to yes (spec secret-tools).
         was_saved = self.saved_bitwarden_session()
@@ -331,6 +444,29 @@ class BwClientMixin:
             log("WARNING: Bitwarden setup incomplete; local settings not saved")
             return False
         self._bw_new_session = False  # asked here; env pull must not ask again
+        self._ask_saving_after_setup(was_saved)
+        return True
+
+    def _setup_skipped(self) -> Optional[bool]:
+        """The result when setup needs no questions (done or impossible), else None."""
+        if system.have("bw"):
+            self.load_local_bitwarden_settings()
+            if self.bitwarden_session_valid():
+                return True
+        if getattr(self, "unattended", False) or not system.is_tty():
+            log(
+                "Bitwarden setup skipped (non-interactive); run machine setup to log in"
+            )
+            return False
+        if not system.have("bw"):
+            log("WARNING: Bitwarden CLI unavailable; login setup skipped")
+            return False
+        if not system.prompt_yes_no("Configure Bitwarden and log in now?", False):
+            log("Bitwarden setup skipped")
+            return False
+        return None
+
+    def _ask_saving_after_setup(self, was_saved: bool) -> None:
         if system.prompt_yes_no(
             "Save the unlock token and CA/proxy settings in ~/.env.local "
             "(mode 600)? The token grants vault access until invalidated.",
@@ -340,87 +476,47 @@ class BwClientMixin:
         elif self.saved_bitwarden_session():
             # The renewal already replaced the saved token; "no" means do not keep it.
             self.forget_saved_bitwarden_session()
-        return True
 
     def ask_bitwarden_server(self, current: str) -> None:
         """Ask for the server before a login; Enter keeps `current` or the default."""
         current = current or DEFAULT_BW_SERVER
         server = input(f"Bitwarden server URL [{current}]: ").strip() or current
         parsed = urlsplit(server)
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
-        ):
+        forbidden = (parsed.username, parsed.password, parsed.query, parsed.fragment)
+        unusable = not parsed.hostname or any(forbidden)
+        if parsed.scheme != "https" or unusable:
             die("Bitwarden server must be an HTTPS URL without credentials")
         system.run(["bw", "config", "server", server], capture=True)
 
     def bitwarden_setup_status(self) -> dict:
-        attempted = set()
+        attempted: set[str] = set()
         while True:
             result = system.run(["bw", "status"], capture=True, check=False)
             error = (result.stderr or "").lower()
-            certificate_error = any(
-                message in error
-                for message in (
-                    "unable_to_get_issuer_cert",
-                    "unable to get local issuer certificate",
-                    "self_signed_cert",
-                    "self signed certificate",
-                )
-            )
-            network_error = any(
-                message in error
-                for message in ("enotfound", "econnrefused", "etimedout", "eai_again")
-            )
-            ca_bundle = Path("/etc/ssl/certs/ca-certificates.crt")
-            key = ""
-            value = ""
-            question = ""
-            if (
-                certificate_error
-                and not os.environ.get("NODE_EXTRA_CA_CERTS")
-                and ca_bundle.is_file()
-            ):
-                key, value = "NODE_EXTRA_CA_CERTS", str(ca_bundle)
-                question = (
-                    "Bitwarden reported a certificate trust error. "
-                    "Retry using Ubuntu's CA bundle (TLS verification stays enabled)?"
-                )
-            elif (
-                network_error
-                and os.environ.get("NODE_USE_ENV_PROXY") != "1"
-                and any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy"))
-            ):
-                key, value = "NODE_USE_ENV_PROXY", "1"
-                question = (
-                    "Bitwarden reported a DNS/connection error while an HTTPS proxy "
-                    "is configured. Retry with Node environment-proxy support?"
-                )
-            if key and key not in attempted:
-                attempted.add(key)
-                if system.prompt_yes_no(question, False):
-                    os.environ[key] = value
-                    continue
-            if result.returncode or certificate_error or network_error:
+            certificate_error = any(m in error for m in CERTIFICATE_ERRORS)
+            network_error = any(m in error for m in NETWORK_ERRORS)
+            if self._retry_accepted(attempted, certificate_error, network_error):
+                continue
+            connection_error = certificate_error or network_error
+            if result.returncode or connection_error:
                 die(
                     "Bitwarden connection check failed; check server, Kerberos/proxy "
                     "and certificate trust. Local settings were not changed."
                 )
-            try:
-                status = json.loads(result.stdout)
-            except json.JSONDecodeError:
-                die("cannot read Bitwarden status; local settings were not changed")
-            if not isinstance(status, dict) or status.get("status") not in {
-                "unauthenticated",
-                "locked",
-                "unlocked",
-            }:
-                die("invalid Bitwarden status; local settings were not changed")
-            return status
+            return _parse_bw_status(result.stdout)
+
+    def _retry_accepted(
+        self, attempted: set[str], certificate_error: bool, network_error: bool
+    ) -> bool:
+        """Offer each retry setting once; True when the user took it (now in the environment)."""
+        key, value, question = _bw_retry_setting(certificate_error, network_error)
+        if not key or key in attempted:
+            return False
+        attempted.add(key)
+        if not system.prompt_yes_no(question, False):
+            return False
+        os.environ[key] = value
+        return True
 
     def offer_saving_bitwarden_session(self) -> None:
         """After a fresh interactive unlock: offer to keep the token in ~/.env.local, so
@@ -448,21 +544,7 @@ class BwClientMixin:
             die("no Bitwarden unlock session to save")
         path = self.home / ".env.local"
         existing = path.read_text() if path.is_file() else ""
-        assignment = re.compile(
-            r"^\s*(?:export\s+)?(BW_SESSION|NODE_EXTRA_CA_CERTS|NODE_USE_ENV_PROXY)="
-        )
-        lines = []
-        for line in existing.splitlines(keepends=True):
-            match = assignment.match(line)
-            if not match or match.group(1) not in settings:
-                lines.append(line)
-        content = "".join(lines)
-        if content and not content.endswith("\n"):
-            content += "\n"
-        content += "".join(
-            f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
-        )
-        write_private(path, content.encode())
+        write_private(path, _with_settings(existing, settings).encode())
         log(f"saved Bitwarden local settings to {path} (mode 600); token not printed")
 
     def forget_saved_bitwarden_session(self) -> None:
@@ -480,7 +562,8 @@ class BwClientMixin:
         result = system.run(
             ["bw", "get", "item", name, "--raw"], capture=True, check=False
         )
-        if result.returncode != 0 or not (result.stdout or "").strip():
+        output = (result.stdout or "").strip()
+        if result.returncode != 0 or not output:
             return None
         try:
             return json.loads(result.stdout)
@@ -503,16 +586,7 @@ class BwClientMixin:
             if not item:
                 log(f"Bitwarden item '{self.influx_item}' not found")
             else:
-                login = item.get("login") or {}
-                uris = [u.get("uri") for u in login.get("uris") or [] if u.get("uri")]
-                if login.get("password"):
-                    values["INFLUX_TOKEN"] = login["password"]
-                if uris:
-                    values["INFLUX_URL"] = uris[0]
-                for field in item.get("fields") or []:
-                    name = (field.get("name") or "").strip()
-                    if name in INFLUX_KEYS and field.get("value"):
-                        values[name] = str(field["value"])
+                values = _influx_values(item)
         self._influx_credentials = values
         return values
 

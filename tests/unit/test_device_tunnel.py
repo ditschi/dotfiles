@@ -49,9 +49,8 @@ def device(tmp_path):
 
     yield run, calls, tmp_path
     run("stop")
-    time.sleep(0.5)
     # A loop that outlives stop keeps running after the test, without its config.
-    assert loops(tmp_path) == []
+    assert settled_loops(tmp_path, 0) == []
 
 
 def loops(tmp_path):
@@ -73,6 +72,21 @@ def loops(tmp_path):
             parents[pid] = stat.rsplit(")", 1)[1].split()[1]
     pids = set(parents)
     return sorted(pid for pid, parent in parents.items() if parent not in pids)
+
+
+def settled_loops(tmp_path, count, timeout=5.0):
+    """loops() once `count` loops run and no start is in flight, or after `timeout`
+    seconds. stop returns once it has sent TERM; the loop ends shortly after. A loop
+    removes start's lock only once it is recognisable, so without the lock no
+    further loop can still appear."""
+    lock = tmp_path / "tunnel.pid.lock"
+    deadline = time.monotonic() + timeout
+    while True:
+        found = loops(tmp_path)
+        settled = len(found) == count and not lock.exists()
+        if settled or time.monotonic() > deadline:
+            return found
+        time.sleep(0.05)
 
 
 def test_syntax_under_busybox():
@@ -107,10 +121,9 @@ def test_start_twice_runs_one_loop_that_restarts_ssh(device):
 def test_stop_ends_the_loop(device):
     run, _calls, tmp_path = device
     run("start")
-    time.sleep(0.5)
+    assert len(settled_loops(tmp_path, 1)) == 1
     assert run("stop").returncode == 0
-    time.sleep(0.5)
-    assert loops(tmp_path) == []
+    assert settled_loops(tmp_path, 0) == []
     assert run("status").returncode == 1
 
 
@@ -135,8 +148,7 @@ def test_parallel_starts_run_one_loop(device):
     ]
     for start in starts:
         start.wait(timeout=10)
-    time.sleep(1)
-    assert len(loops(tmp_path)) == 1
+    assert len(settled_loops(tmp_path, 1)) == 1
 
 
 def test_start_right_after_start_runs_one_loop(device):
@@ -146,11 +158,9 @@ def test_start_right_after_start_runs_one_loop(device):
     for _ in range(15):
         run("start")
         run("start")
-        time.sleep(0.2)
-        assert len(loops(tmp_path)) == 1
+        assert len(settled_loops(tmp_path, 1)) == 1
         run("stop")
-        time.sleep(0.2)
-        assert loops(tmp_path) == []
+        assert settled_loops(tmp_path, 0) == []
 
 
 def test_stale_pid_of_another_program_is_not_the_loop(device):
@@ -160,7 +170,6 @@ def test_stale_pid_of_another_program_is_not_the_loop(device):
         (tmp_path / "tunnel.pid").write_text(f"{other.pid}\n")
         assert run("status").returncode == 1
         assert run("start").returncode == 0
-        time.sleep(0.5)
-        assert len(loops(tmp_path)) == 1
+        assert len(settled_loops(tmp_path, 1)) == 1
     finally:
         other.kill()

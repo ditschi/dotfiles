@@ -3,6 +3,11 @@ from __future__ import annotations
 import pytest
 
 from conftest import TEST_HOSTS
+from shell_startup import (
+    assert_bash_startup_clean,
+    assert_zsh_startup_clean,
+    bash_startup_errors,
+)
 
 HOSTS = ["private-desktop", "work-desktop", "private-server", "container"]
 
@@ -21,11 +26,6 @@ antidote() {
 Z
 """
 STUB_ENV = 'XDG_DATA_HOME="$HOME/.cache/antidote-stub"'
-# bash -i without a TTY always prints these; they are not from our config
-BASH_TTY_NOISE = (
-    "cannot set terminal process group",
-    "no job control in this shell",
-)
 
 
 @pytest.mark.docker
@@ -116,8 +116,7 @@ def test_shells_start_cleanly(profile_env):
         f"{STUB_ENV} TERM=xterm zsh -i -c "
         "'print -r -- \"${MACHINE_CONTEXT:-}|$MACHINE_DEVICE|${WORK_SETUP:-}|$(alias g)\"'"
     )
-    assert zsh.rc == 0, zsh.stderr
-    assert zsh.stderr == "", f"zsh startup wrote to stderr:\n{zsh.stderr}"
+    assert_zsh_startup_clean(zsh)
     assert zsh.stdout.strip().splitlines()[-1] == f"{values}|g=git"
 
     # The work Ansible block that `machine` moves into ~/.bashrc-local replaces PROMPT_COMMAND.
@@ -134,13 +133,7 @@ def test_shells_start_cleanly(profile_env):
         'fi; echo "${STARSHIP_SHELL:-none}|$(command -v starship || echo none)"; '
         'echo "${MACHINE_CONTEXT:-}|$MACHINE_DEVICE|${WORK_SETUP:-}|$(alias g)"\''
     )
-    assert bash.rc == 0, bash.stderr
-    errors = [
-        line
-        for line in bash.stderr.splitlines()
-        if not any(noise in line for noise in BASH_TTY_NOISE)
-    ]
-    assert errors == [], "bash startup wrote to stderr:\n" + "\n".join(errors)
+    assert_bash_startup_clean(bash)
     *_, prompt, last = bash.stdout.strip().splitlines()
     assert last == f"{values}|alias g='git'"
     # Starship drives the bash prompt when installed; without it bash starts cleanly anyway.
@@ -172,10 +165,5 @@ def test_dev_container_with_work_user_starts_cleanly(profile_env):
         res = host.run(
             f"{shell} 'echo \"${{MACHINE_CONTEXT:-}}|$MACHINE_DEVICE|${{WORK_SETUP:-}}\"'"
         )
-        errors = [
-            line
-            for line in res.stderr.splitlines()
-            if not any(noise in line for noise in BASH_TTY_NOISE)
-        ]
-        assert res.rc == 0 and errors == [], f"{shell}:\n{res.stderr}"
+        assert res.rc == 0 and bash_startup_errors(res) == [], f"{shell}:\n{res.stderr}"
         assert res.stdout.strip().splitlines()[-1] == "|container|"

@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from host_profile_env import load_cli, machine_env
+from machine_cli.core import HostConfig
 from package_sets import REPO
 
 
@@ -18,18 +19,17 @@ DISK_SPACE = [
 ]
 
 
+def _write_config(cli, path: Path, *fields) -> None:
+    path.write_text(cli.format_profile_yaml(cli.HostConfig(*fields)), encoding="utf-8")
+
+
 def test_disk_space_roundtrip_and_fingerprint(tmp_path: Path):
     cli = load_cli()
     path = tmp_path / "h.yml"
-    path.write_text(
-        cli.format_profile_yaml("work", "desktop", ["zsh-full"], [], True, DISK_SPACE),
-        encoding="utf-8",
-    )
+    _write_config(cli, path, "work", "desktop", ["zsh-full"], [], True, DISK_SPACE)
     assert cli.parse_profile_file(path)["disk_space"] == DISK_SPACE
     with_key = cli.profile_fingerprint(path)
-    path.write_text(
-        cli.format_profile_yaml("work", "desktop", ["zsh-full"], []), encoding="utf-8"
-    )
+    _write_config(cli, path, "work", "desktop", ["zsh-full"], [])
     assert "disk_space" not in path.read_text(encoding="utf-8")
     assert cli.parse_profile_file(path)["disk_space"] == []
     assert cli.profile_fingerprint(path) != with_key
@@ -51,11 +51,13 @@ def _assert_rewrites_keep(
     # setup: features change, the applied copy and the repository file keep the key
     machine.write_profile(context, device, [feature, "docker"], [])
     assert machine.applied_host()[key] == value
-    machine.persist_host_config(context, device, [feature, "docker"], [], yes=True)
+    machine.persist_host_config(
+        HostConfig(context, device, [feature, "docker"], []), yes=True
+    )
     text = host_file.read_text(encoding="utf-8")
     assert "docker" in text and marker in text
     # host save from the applied copy
-    machine.save_host_config_to_repo(context, device, [feature], [])
+    machine.save_host_config_to_repo(HostConfig(context, device, [feature], []))
     assert marker in host_file.read_text(encoding="utf-8")
 
 
@@ -116,18 +118,12 @@ HOMELAB = {"host": "oracle", "user": "ditschi", "ci_restrict": True}
 def test_homelab_roundtrip_and_fingerprint(tmp_path: Path):
     cli = load_cli()
     path = tmp_path / "h.yml"
-    path.write_text(
-        cli.format_profile_yaml(
-            "private", "server", ["homelab-node"], [], True, None, HOMELAB
-        ),
-        encoding="utf-8",
+    _write_config(
+        cli, path, "private", "server", ["homelab-node"], [], True, None, HOMELAB
     )
     assert cli.parse_profile_file(path)["homelab"] == HOMELAB
     with_key = cli.profile_fingerprint(path)
-    path.write_text(
-        cli.format_profile_yaml("private", "server", ["homelab-node"], []),
-        encoding="utf-8",
-    )
+    _write_config(cli, path, "private", "server", ["homelab-node"], [])
     assert "homelab:" not in path.read_text(encoding="utf-8")
     assert cli.parse_profile_file(path)["homelab"] == {}
     assert cli.profile_fingerprint(path) != with_key

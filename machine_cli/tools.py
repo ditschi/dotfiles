@@ -245,6 +245,7 @@ class ToolsMixin:
         self,
         playbook_name: str,
         limit: str = "",
+        *,
         force_local: bool = False,
         ask_become: bool = True,
         extra_vars_file: Optional[Path] = None,

@@ -43,6 +43,7 @@ from machine_cli.core import (  # noqa: E402,F401
     die,
     _IndentDumper,
     parse_profile_file,
+    HostConfig,
     format_profile_yaml,
     profile_fingerprint,
     write_private,

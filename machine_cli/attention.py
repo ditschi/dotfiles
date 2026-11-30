@@ -19,6 +19,23 @@ class AttentionItem:
     resolve: Callable[[], object]
 
 
+def _needs_manual_rebase(plan: dict) -> bool:
+    """The local commits diverge and a rebase is blocked without a conflict to show."""
+    return (
+        plan["state"] == "diverged"
+        and bool(plan["rebase_blocker"])
+        and not plan["conflicts"]
+    )
+
+
+def _show_rebase_hint() -> None:
+    print(
+        "\nRebase the local commits by hand, then run machine:\n"
+        "  git pull --rebase      # resolve conflicts with git mergetool\n"
+        "  machine\n"
+    )
+
+
 class AttentionMixin:
     def _run_update(self) -> int:
         return self.cmd_update(types.SimpleNamespace(force=False, system=False))
@@ -49,20 +66,8 @@ class AttentionMixin:
             if self.pending_system_paths(plan["upstream"])
             else ""
         )
-        if (
-            plan["state"] == "diverged"
-            and plan["rebase_blocker"]
-            and not plan["conflicts"]
-        ):
-
-            def show() -> None:
-                print(
-                    "\nRebase the local commits by hand, then run machine:\n"
-                    "  git pull --rebase      # resolve conflicts with git mergetool\n"
-                    "  machine\n"
-                )
-
-            return AttentionItem("update", plan["blockers"][0], None, show)
+        if _needs_manual_rebase(plan):
+            return AttentionItem("update", plan["blockers"][0], None, _show_rebase_hint)
         if plan["conflicts"]:
             # `machine update` shows the diff and asks (resolve manually by default).
             return AttentionItem(
@@ -70,20 +75,21 @@ class AttentionMixin:
             )
         text = state["reason"] or "the last update needs attention"
         if state["failed_revision"] or self.update_failure_file.is_file():
-
-            def show_and_update() -> object:
-                self._show_update_failure()
-                if system.prompt_yes_no("Run `machine update` now?", True):
-                    return self._run_update()
-                return 0
-
-            return AttentionItem("update", text + system_note, None, show_and_update)
+            return AttentionItem(
+                "update", text + system_note, None, self._show_failure_and_update
+            )
         return AttentionItem(
             "update",
             text + system_note,
             "Run `machine update` now?",
             self._run_update,
         )
+
+    def _show_failure_and_update(self) -> object:
+        self._show_update_failure()
+        if system.prompt_yes_no("Run `machine update` now?", True):
+            return self._run_update()
+        return 0
 
     def stash_items(self) -> list[AttentionItem]:
         items = []
@@ -155,23 +161,45 @@ class AttentionMixin:
         return AttentionItem("monitoring", text, None, show_and_restart)
 
     def attention_items(self) -> list[AttentionItem]:
-        items: list[AttentionItem] = []
         update = self.update_item()
-        if update:
-            items.append(update)
+        items: list[AttentionItem] = [update] if update else []
         items.extend(self.stash_items())
-        pending = self.pending_system_paths("HEAD")
-        if pending and not update:
+        items.extend(self._pending_system_items(update))
+        items.extend(self._notice_items())
+        items.extend(self._env_items())
+        for kind, text, question, resolve in self.ssh_attention():
+            items.append(AttentionItem(kind, text, question, resolve))
+        monitoring = self.monitoring_item()
+        if monitoring:
+            items.append(monitoring)
+        for text in self.homelab_problems():
             items.append(
                 AttentionItem(
-                    "system",
-                    "system update pending: "
-                    + ", ".join(pending[:5])
-                    + (" …" if len(pending) > 5 else ""),
-                    "Run `machine apply` now?",
-                    self._run_apply,
+                    "homelab", text, "Run `machine apply` now?", self._run_apply
                 )
             )
+        items.extend(self._disk_items())
+        items.extend(self._local_override_items())
+        return items
+
+    def _pending_system_items(
+        self, update: Optional[AttentionItem]
+    ) -> list[AttentionItem]:
+        pending = self.pending_system_paths("HEAD")
+        if not pending or update:
+            return []
+        text = (
+            "system update pending: "
+            + ", ".join(pending[:5])
+            + (" …" if len(pending) > 5 else "")
+        )
+        return [
+            AttentionItem("system", text, "Run `machine apply` now?", self._run_apply)
+        ]
+
+    def _notice_items(self) -> list[AttentionItem]:
+        """Items for the notice files of ssh key sync, Bitwarden and Azure."""
+        items = []
         if self.ssh_key_attention.is_file():
             items.append(
                 AttentionItem(
@@ -199,65 +227,51 @@ class AttentionMixin:
                     self._az_login_and_sync,
                 )
             )
+        return items
+
+    def _env_pull_item(self, kind: str, text: str) -> AttentionItem:
+        return AttentionItem(
+            kind,
+            text,
+            "Resolve it now (machine env pull)?",
+            lambda: self.cmd_env_pull(interactive=True),
+        )
+
+    def _env_items(self) -> list[AttentionItem]:
+        items = []
         env = self.env_attention()
         if env:
             items.append(
-                AttentionItem(
-                    "env",
-                    "local-only env content: " + "; ".join(env),
-                    "Resolve it now (machine env pull)?",
-                    lambda: self.cmd_env_pull(interactive=True),
-                )
+                self._env_pull_item("env", "local-only env content: " + "; ".join(env))
             )
         synced = self.env_sync_attention()
         if synced:
-            items.append(
-                AttentionItem(
-                    "env",
-                    "; ".join(synced),
-                    "Resolve it now (machine env pull)?",
-                    lambda: self.cmd_env_pull(interactive=True),
-                )
-            )
+            items.append(self._env_pull_item("env", "; ".join(synced)))
         netrc = self.netrc_attention()
         if netrc:
-            items.append(
-                AttentionItem(
-                    "netrc",
-                    "; ".join(netrc),
-                    "Resolve it now (machine env pull)?",
-                    lambda: self.cmd_env_pull(interactive=True),
-                )
-            )
-        for kind, text, question, resolve in self.ssh_attention():
-            items.append(AttentionItem(kind, text, question, resolve))
-        monitoring = self.monitoring_item()
-        if monitoring:
-            items.append(monitoring)
-        for text in self.homelab_problems():
-            items.append(
-                AttentionItem(
-                    "homelab", text, "Run `machine apply` now?", self._run_apply
-                )
-            )
-        for low in self.low_disks():
-            items.append(
-                AttentionItem(
-                    "disk", low.text(), None, lambda low=low: self.resolve_low_disk(low)
-                )
-            )
-        local = set(self.local_changes())
-        for name, path, run, _pending in self.local_resolvers():
-            if path in local:
-                items.append(
-                    AttentionItem(
-                        "local-overrides",
-                        f"{name} in {path} (conflicting or new local text)",
-                        "Resolve it now?",
-                        lambda run=run: run(True),
-                    )
-                )
+            items.append(self._env_pull_item("netrc", "; ".join(netrc)))
         return items
+
+    def _disk_items(self) -> list[AttentionItem]:
+        return [
+            AttentionItem(
+                "disk", low.text(), None, lambda low=low: self.resolve_low_disk(low)
+            )
+            for low in self.low_disks()
+        ]
+
+    def _local_override_items(self) -> list[AttentionItem]:
+        local = set(self.local_changes())
+        return [
+            AttentionItem(
+                "local-overrides",
+                f"{name} in {path} (conflicting or new local text)",
+                "Resolve it now?",
+                lambda run=run: run(True),
+            )
+            for name, path, run, _pending in self.local_resolvers()
+            if path in local
+        ]
 
     def cmd_attention(self) -> int:
         items = self.attention_items()

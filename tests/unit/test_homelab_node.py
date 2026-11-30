@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from bw_machine_helpers import add_playbook, bw_home_env, fake_ansible_run
 from machine_loader import offline_machine
 from package_sets import REPO
 
@@ -95,23 +95,9 @@ def homelab_machine(
     tmp_path, monkeypatch, fake_bw, features=("homelab-node",), block=""
 ):
     bw, store = fake_bw
-    repo = tmp_path / "dotfiles"
-    (repo / "home").mkdir(parents=True)
-    (repo / ".git").mkdir()
-    (repo / "ansible").mkdir()
-    (repo / "ansible/workstation.yml").write_text("---\n", encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("DOTFILES_REPO", str(repo))
-    monkeypatch.setenv("PATH", f"{bw.parent}:{os.environ.get('PATH', '')}")
-    monkeypatch.setenv("BW_SESSION", "fake-session")
+    repo, home = bw_home_env(tmp_path, monkeypatch, bw)
+    add_playbook(repo)
     applied = home / ".config/machine/profile.yml"
-    monkeypatch.setenv("MACHINE_APPLIED_HOST_FILE", str(applied))
-    monkeypatch.setenv(
-        "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
-    )
-    monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     cli, machine = offline_machine(
         monkeypatch, "machine_homelab", MACHINE, "privatecloud"
@@ -134,8 +120,6 @@ def put_item(store: Path, name: str, item: dict) -> None:
 
 
 def record_ansible(cli, monkeypatch, machine):
-    seen: list[dict] = []
-    real_run = cli.system.run
     monkeypatch.setattr(machine, "record_ansible_applied", lambda: None)
     monkeypatch.setattr(cli.system, "is_root", lambda: False)
     monkeypatch.setattr(
@@ -144,29 +128,7 @@ def record_ansible(cli, monkeypatch, machine):
     from machine_cli import tools
 
     monkeypatch.setattr(tools, "_login_user", lambda: "ubuntu")
-
-    def fake_run(cmd, **kw):
-        if cmd and cmd[0] == "ansible-playbook":
-            files = [
-                Path(cmd[i + 1][1:])
-                for i, arg in enumerate(cmd)
-                if arg == "--extra-vars" and cmd[i + 1].startswith("@")
-            ]
-            homelab = [p for p in files if p.name.startswith("machine-homelab-")]
-            seen.append(
-                {
-                    "cmd": list(cmd),
-                    "homelab": [
-                        (p, json.loads(p.read_text()), oct(p.stat().st_mode & 0o777))
-                        for p in homelab
-                    ],
-                }
-            )
-            return subprocess.CompletedProcess(cmd, 0)
-        return real_run(cmd, **kw)
-
-    monkeypatch.setattr(cli.system, "run", fake_run)
-    return seen
+    return fake_ansible_run(cli, monkeypatch, "machine-homelab-", "homelab")
 
 
 ORACLE_ITEM = {

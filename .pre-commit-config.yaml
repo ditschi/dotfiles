@@ -113,14 +113,6 @@ repos:
         types_or: [python, shell]
         pass_filenames: false
         require_serial: true
-      - id: aihealth-delta-tests
-        name: ai-health - staged tests must not get worse (docs/code-health.md)
-        entry: scripts/aihealth delta --staged --config .aihealth-tests.toml tests
-        language: system
-        files: ^tests/
-        types: [python]
-        pass_filenames: false
-        require_serial: true
       - id: aihealth-suppression-reason
         name: 'ai-health suppressions need a reason (# aihealth: disable=<smell> -- <reason>)'
         entry: 'aihealth:[ \t]*disable=(?![\w, \t]+-- .{10})'

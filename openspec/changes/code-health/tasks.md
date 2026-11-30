@@ -31,6 +31,7 @@
 
 - [x] 3.8 Cut `scripts/aihealth` back to the pin (hooks, CI and nox pass `--config` per component themselves) and drop the cosmetic type aliases in `scripts/aihealth_components.py`; verify the hooks fail and pass on scratch changes and `scripts/aihealth scan scripts/aihealth_components.py --config .aihealth.toml` shows no finding
 - [x] 3.9 Install `obra/superpowers@systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `mattpocock/skills@writing-for-agents` and `github/awesome-copilot@github-actions-hardening` project-locally; verify their SKILL.md match the reviewed copies
+- [x] 3.10 Raise the pin to v0.7.2 (`1c233dd`; owner request relayed 2026-11-29) in its own commit and re-measure; merge `.aihealth-tests.toml` into `.aihealth.toml` with an `[[overrides]]` table for `tests/*`, drop the second delta and scan from the hook, CI and nox, and update the docs; verify per-file scores are unchanged, `pytest tests/unit/test_aihealth_config.py tests/unit/test_aihealth_components.py -q`, and `pre-commit run --all-files`
 
 ## 4. ruff
 

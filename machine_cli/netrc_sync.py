@@ -1,20 +1,30 @@
 """`machine env pull|push` for ~/.netrc: Bitwarden items -> ~/.netrc (spec netrc-files)."""
 
+# aihealth: disable=primitive_obsession -- hosts, item names, lines and tokens are plain strings and lists
+
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import system
+from .bw_push import (
+    ADD,
+    CHANGE,
+    REMOVE,
+    BwPushMixin,
+    PushSteps,
+    edit_kind,
+    push_edits,
+    push_question,
+)
 from .core import ENV_GROUPS, log, warn, write_private
 from .env_parse import parse_reference, reference_value
 from .env_decisions import (
-    DECLINED,
     DISCARD,
     FAILED,
     NOTHING_TO_PUSH,
@@ -27,10 +37,6 @@ from .env_decisions import (
 TOKEN = re.compile(r"\{\{bw:.+?\}\}|\S+")
 # Not writable unchanged: tools differ in how they read quotes, escapes and blanks.
 UNSAFE_VALUE = re.compile(r"[\s'\"\\]")
-
-ADD = "add"
-CHANGE = "change"
-REMOVE = "remove"
 
 
 class Unresolved(Exception):
@@ -59,6 +65,14 @@ class Block:
         return TOKEN.findall("\n".join(self.code()))
 
 
+def _block_host(tokens: List[str]) -> str:
+    return tokens[1] if tokens[0] == "machine" and len(tokens) > 1 else "default"
+
+
+def _comment_lines(pending: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+    return [(i, text_) for i, text_ in pending if text_.strip()]
+
+
 def parse_netrc(text: str) -> List[Block]:
     """Host blocks; comment lines before a block belong to it."""
     blocks: List[Block] = []
@@ -69,16 +83,12 @@ def parse_netrc(text: str) -> List[Block]:
             pending.append((index, line))
             continue
         tokens = TOKEN.findall(line)
-        comments = [(i, text_) for i, text_ in pending if text_.strip()]
+        comments = _comment_lines(pending)
         pending = []
         if tokens[0] in ("machine", "default"):
-            host = (
-                tokens[1] if tokens[0] == "machine" and len(tokens) > 1 else "default"
-            )
             start = comments[0][0] if comments else index
-            blocks.append(
-                Block(host, [text_ for _i, text_ in comments] + [line], start, index)
-            )
+            lines = [text_ for _i, text_ in comments] + [line]
+            blocks.append(Block(_block_host(tokens), lines, start, index))
         elif blocks:
             blocks[-1].lines.extend(text_ for _i, text_ in comments)
             blocks[-1].lines.append(line)
@@ -130,6 +140,44 @@ def encode(text: str) -> bytes:
 
 
 @dataclass
+class NetrcEntry:
+    """A host block of a netrc item, with where it comes from."""
+
+    host: str
+    item: str  # the netrc item that holds the block
+    nth: int  # n-th block of that host in the item
+    block: Block
+
+
+def item_entries(name: str, item: dict) -> List[NetrcEntry]:
+    """The host blocks in the notes of one netrc item."""
+    seen: Dict[str, int] = {}
+    entries = []
+    for block in parse_netrc(item.get("notes") or ""):
+        entries.append(NetrcEntry(block.host, name, seen.get(block.host, 0), block))
+        seen[block.host] = seen.get(block.host, 0) + 1
+    return entries
+
+
+def _presence_kind(host: str, now: dict, base: dict) -> str:
+    if host not in now:
+        return REMOVE
+    return ADD if host not in base else CHANGE
+
+
+def _is_unpushed(
+    host: str,
+    now: Dict[str, Tuple[str, ...]],
+    base: Dict[str, Tuple[str, ...]],
+    upcoming: Optional[Dict[str, Tuple[str, ...]]],
+) -> bool:
+    """The block differs from the last pull and from what a pull would write."""
+    if now.get(host) == base.get(host):
+        return False
+    return upcoming is None or now.get(host) != upcoming.get(host)
+
+
+@dataclass
 class NetrcEdit:
     kind: str  # ADD, CHANGE or REMOVE
     host: str
@@ -143,7 +191,109 @@ class NetrcEdit:
     problem: str = ""
 
 
-class NetrcSyncMixin:
+@dataclass
+class NetrcSides:
+    """~/.netrc seen from the last pull, from now and from the next pull."""
+
+    default_item: str  # the item that gets blocks no item holds yet
+    state: Dict[str, Block]  # key -> block as the last pull wrote it
+    local: Dict[str, Block]  # key -> block in ~/.netrc now
+    upcoming: Dict[str, Tuple[str, ...]]  # key -> tokens a pull would write now
+    origins: Dict[str, List]  # key -> [item, n-th block of that host in the item]
+
+
+@dataclass
+class NetrcWrites:
+    """What pushing the edits changes: items to edit, and notes to add or splice."""
+
+    changed: Dict[str, dict] = field(default_factory=dict)
+    spans: Dict[str, List[Tuple[int, int, List[str]]]] = field(default_factory=dict)
+    added: Dict[str, List[str]] = field(default_factory=dict)
+
+
+def _block_tokens(block: Optional[Block]) -> Optional[Tuple[str, ...]]:
+    return tuple(block.tokens()) if block else None
+
+
+def _attach_template(
+    edit: NetrcEdit, item: Optional[dict], nth: int, before: Optional[Block]
+) -> None:
+    """The problem or the block in the item notes that an edit replaces."""
+    if edit.kind == ADD:
+        return
+    if item is None:
+        edit.problem = f"Bitwarden {edit.item} not found or not unique"
+        return
+    notes = (item.get("notes") or "").replace("\r\n", "\n")
+    name = (edit.local or before).host
+    same = [b for b in parse_netrc(notes) if b.host == name]
+    edit.template = same[nth] if nth < len(same) else None
+
+
+def _goes_to_notes_end(edit: NetrcEdit) -> bool:
+    """The block is appended to the item notes instead of replacing a block."""
+    if edit.kind == ADD:
+        return True
+    return edit.template is None and edit.kind == CHANGE
+
+
+def _replacement_lines(edit: NetrcEdit) -> Optional[List[str]]:
+    """The lines that take the place of the block in the item; None: no change."""
+    if edit.kind == REMOVE:
+        return []
+    if edit.literal:
+        return replace_tokens(edit.template.lines, edit.literal)
+    if edit.rewrite:
+        return list(edit.local.lines)
+    return None
+
+
+def _stage_edit(edit: NetrcEdit, item: Optional[dict], writes: NetrcWrites) -> None:
+    if _goes_to_notes_end(edit):
+        writes.added.setdefault(edit.item, []).extend(edit.local.lines + [""])
+        return
+    if item is None or edit.template is None:
+        return
+    new_lines = _replacement_lines(edit)
+    if new_lines is None:
+        return
+    item = writes.changed.get(item["id"], item)
+    writes.spans.setdefault(item["id"], []).append(
+        (edit.template.start, edit.template.end, new_lines)
+    )
+    writes.changed[item["id"]] = item
+
+
+def _splice_notes(item: dict, operations: List[Tuple[int, int, List[str]]]) -> None:
+    lines = (item.get("notes") or "").replace("\r\n", "\n").split("\n")
+    for start, end, new_lines in sorted(operations, reverse=True):
+        lines[start : end + 1] = new_lines
+    item["notes"] = "\n".join(lines)
+
+
+def _edit_references(edit: NetrcEdit) -> List[Optional[Tuple[str, str]]]:
+    """The references of the local block and the targets of new values."""
+    references = [
+        parse_reference(token)
+        for token in (edit.local.tokens() if edit.local else [])
+        if token.startswith("{{bw:")
+    ]
+    return references + [(name, target) for name, target, _v in edit.writes]
+
+
+def _has_unsafe_value(edit: NetrcEdit) -> bool:
+    new_values = [value for _n, _t, value in edit.writes]
+    new_values += [
+        value for value in edit.literal.values() if not value.startswith("{{bw:")
+    ]
+    return any(UNSAFE_VALUE.search(value) for value in new_values)
+
+
+def _push_question(edit: NetrcEdit) -> Optional[str]:
+    return push_question(edit, edit.host, "block")
+
+
+class NetrcSyncMixin(BwPushMixin):
     # --- paths and items -------------------------------------------------
 
     @property
@@ -223,14 +373,9 @@ class NetrcSyncMixin:
                 out.append(TOKEN.sub(self._token_value, line))
         return "\n".join(out)
 
-    def netrc_generated(self) -> Optional[str]:
-        """What a pull writes now; None leaves ~/.netrc unchanged."""
-        self._env_ref_items = {}
-        self.netrc_listing_failed = False
-        self.netrc_unresolved: List[Tuple[str, str, str]] = []
-        self.netrc_written_origins: Dict[str, List] = {}
-        entries: List[Tuple[str, str, int, Block]] = []
-        found = False
+    def _netrc_entries(self) -> Optional[List[NetrcEntry]]:
+        """The host blocks of the netrc items; None when they cannot be listed."""
+        entries: List[NetrcEntry] = []
         # The host item comes first: tools that take the first matching machine
         # then use it, and the text of both items stays as it is.
         for name in reversed(self.netrc_item_names()):
@@ -245,30 +390,40 @@ class NetrcSyncMixin:
                     f"{len(items)} Bitwarden items are named {name}; left ~/.netrc unchanged"
                 )
                 return None
-            if not items:
-                continue
-            found = True
-            seen: Dict[str, int] = {}
-            for block in parse_netrc(items[0].get("notes") or ""):
-                entries.append((block.host, name, seen.get(block.host, 0), block))
-                seen[block.host] = seen.get(block.host, 0) + 1
-        if not found:
-            return None
+            if items:
+                entries.extend(item_entries(name, items[0]))
+        return entries
+
+    def _render_entries(self, entries: List[NetrcEntry]) -> Optional[List[str]]:
+        """The text of every block that resolves; None when listing fails."""
         rendered: List[str] = []
         counts: Dict[str, int] = {}
-        for host, name, nth, block in entries:
+        for entry in entries:
             try:
-                rendered.append(self._resolved_block(block))
+                rendered.append(self._resolved_block(entry.block))
             except ListingFailed:
                 self.netrc_listing_failed = True
                 warn("cannot list Bitwarden items; left ~/.netrc unchanged")
                 return None
             except Unresolved as error:
-                self.netrc_unresolved.append((host, name, str(error)))
+                self.netrc_unresolved.append((entry.host, entry.item, str(error)))
                 continue
-            counts[host] = counts.get(host, 0) + 1
-            key = host if counts[host] == 1 else f"{host}#{counts[host]}"
-            self.netrc_written_origins[key] = [name, nth]
+            counts[entry.host] = counts.get(entry.host, 0) + 1
+            n = counts[entry.host]
+            key = entry.host if n == 1 else f"{entry.host}#{n}"
+            self.netrc_written_origins[key] = [entry.item, entry.nth]
+        return rendered
+
+    def netrc_generated(self) -> Optional[str]:
+        """What a pull writes now; None leaves ~/.netrc unchanged."""
+        self._env_ref_items = {}
+        self.netrc_listing_failed = False
+        self.netrc_unresolved: List[Tuple[str, str, str]] = []
+        self.netrc_written_origins: Dict[str, List] = {}
+        entries = self._netrc_entries()
+        if not entries:
+            return None
+        rendered = self._render_entries(entries)
         if not rendered:
             return None
         return "\n\n".join(rendered) + "\n"
@@ -285,15 +440,12 @@ class NetrcSyncMixin:
         base = host_tokens(read_text(self.netrc_state_path))
         now = host_tokens(read_text(self.netrc_path))
         upcoming = host_tokens(new) if new is not None else None
-        edits = []
-        for host in [*now, *(host for host in base if host not in now)]:
-            if now.get(host) == base.get(host):
-                continue
-            if upcoming is not None and now.get(host) == upcoming.get(host):
-                continue
-            kind = REMOVE if host not in now else ADD if host not in base else CHANGE
-            edits.append((kind, host))
-        return edits
+        hosts = [*now, *(host for host in base if host not in now)]
+        return [
+            (_presence_kind(host, now, base), host)
+            for host in hosts
+            if _is_unpushed(host, now, base, upcoming)
+        ]
 
     def netrc_attention(self) -> List[str]:
         """Unpushed edits and skipped blocks, read from the state (no Bitwarden)."""
@@ -361,6 +513,40 @@ class NetrcSyncMixin:
                 "run: machine attention"
             )
 
+    def _settle_netrc_edits(
+        self, generated: str, discard
+    ) -> Tuple[Optional[str], List[Tuple[str, str]]]:
+        """(content to write, local edits that stay); a push may change the content."""
+        ask = system.is_tty() and not getattr(self, "unattended", False)
+        edits = (
+            [] if self.netrc_path in discard else self.netrc_unpushed_edits(generated)
+        )
+        if not edits:
+            return generated, []
+        choice = self._choose_for_netrc_edits(edits) if ask else SKIP
+        if choice == DISCARD:
+            return generated, []
+        if choice != PUSH:
+            return generated, edits
+        result = self.push_netrc_file(generated, self.netrc_item_names()[0])
+        if result in (PUSHED, NOTHING_TO_PUSH):
+            return self.netrc_generated(), []
+        return generated, edits
+
+    def _write_pulled_netrc(self, generated: str) -> None:
+        if self._write_netrc(generated):
+            count = len(self.netrc_written_origins)
+            log(f"wrote ~/.netrc from {count} Bitwarden host block(s)")
+        if any(
+            key.split("#")[0].lower() == "github.com"
+            for key in self.netrc_written_origins
+        ):
+            warn(
+                "~/.netrc has a block for github.com: curl then sends these "
+                "credentials up front, so git credential helpers do not run "
+                "for it (see docs/git.md)"
+            )
+
     def sync_netrc(self, interactive: bool = False, discard=()) -> int:
         """The ~/.netrc part of `machine env pull`; Bitwarden is unlocked."""
         if not self.current_context():
@@ -372,95 +558,64 @@ class NetrcSyncMixin:
             if not self.netrc_listing_failed:
                 self._report_netrc_unresolved()
             return 0
-        path = self.netrc_path
-        ask = system.is_tty() and not getattr(self, "unattended", False)
-        held = False
-        edits = [] if path in discard else self.netrc_unpushed_edits(generated)
-        if edits:
-            choice = self._choose_for_netrc_edits(edits) if ask else SKIP
-            if choice == PUSH:
-                result = self.push_netrc_file(generated, self.netrc_item_names()[0])
-                if result in (PUSHED, NOTHING_TO_PUSH):
-                    generated = self.netrc_generated()
-                    if generated is None:
-                        return 1
-                else:
-                    held = True
-            elif choice != DISCARD:
-                held = True
+        generated, held = self._settle_netrc_edits(generated, discard)
+        if generated is None:
+            return 1
         if held:
-            hosts = ", ".join(host for _kind, host in edits)
+            hosts = ", ".join(host for _kind, host in held)
             warn(
                 f"~/.netrc: local edits of {hosts} are not in Bitwarden; left "
                 "unchanged; run: machine env push (or machine attention)"
             )
         else:
-            if self._write_netrc(generated):
-                count = len(self.netrc_written_origins)
-                log(f"wrote ~/.netrc from {count} Bitwarden host block(s)")
-            if any(
-                key.split("#")[0].lower() == "github.com"
-                for key in self.netrc_written_origins
-            ):
-                warn(
-                    "~/.netrc has a block for github.com: curl then sends these "
-                    "credentials up front, so git credential helpers do not run "
-                    "for it (see docs/git.md)"
-                )
+            self._write_pulled_netrc(generated)
         self._report_netrc_unresolved()
         return 0
 
     # --- push --------------------------------------------------------------
 
-    def _netrc_item_cached(self, cache: Dict[str, Optional[dict]], name: str):
-        if name not in cache:
-            found = self.bw_items_named(name) or []
-            cache[name] = found[0] if len(found) == 1 else None
-            if len(found) > 1:
-                warn(f"{len(found)} Bitwarden items are named {name}")
-        return cache[name]
+    def _netrc_sides(self, default_item: str, new: str) -> NetrcSides:
+        return NetrcSides(
+            default_item,
+            keyed_blocks(read_text(self.netrc_state_path)),
+            keyed_blocks(read_text(self.netrc_path)),
+            host_tokens(new),
+            self._netrc_origins(),
+        )
+
+    def _netrc_edit(
+        self, sides: NetrcSides, host: str, items: Dict[str, Optional[dict]]
+    ) -> Optional[NetrcEdit]:
+        """The edit of one block; None when the block is unchanged or needs none."""
+        mine, before = sides.local.get(host), sides.state.get(host)
+        mine_t, before_t = _block_tokens(mine), _block_tokens(before)
+        now_t = sides.upcoming.get(host)
+        if mine_t == before_t:
+            return None
+        conflict = now_t != before_t
+        if conflict and mine_t == now_t:
+            return None
+        kind = edit_kind(mine, before, now_t)
+        edit = NetrcEdit(kind, host, sides.default_item, mine, conflict)
+        nth = 0
+        origin = sides.origins.get(host)
+        if origin:
+            edit.item, nth = origin
+        _attach_template(edit, self._item_cached(items, edit.item), nth, before)
+        if kind == CHANGE:
+            self._align_netrc_edit(edit, before)
+        return edit
 
     def _netrc_edits(
         self, new: str, default_item: str
     ) -> Tuple[List[NetrcEdit], Dict[str, Optional[dict]]]:
-        state = keyed_blocks(read_text(self.netrc_state_path))
-        local = keyed_blocks(read_text(self.netrc_path))
-        upcoming = host_tokens(new)
-        origins = self._netrc_origins()
+        sides = self._netrc_sides(default_item, new)
         items: Dict[str, Optional[dict]] = {}
         edits = []
-        for host in [*local, *(host for host in state if host not in local)]:
-            mine, before = local.get(host), state.get(host)
-            mine_t = tuple(mine.tokens()) if mine else None
-            before_t = tuple(before.tokens()) if before else None
-            now_t = upcoming.get(host)
-            if mine_t == before_t:
-                continue
-            conflict = now_t != before_t
-            if conflict and mine_t == now_t:
-                continue
-            if mine is None:
-                kind = REMOVE
-            elif before is None and now_t is None:
-                kind = ADD
-            else:
-                kind = CHANGE
-            edit = NetrcEdit(kind, host, default_item, mine, conflict)
-            origin = origins.get(host)
-            nth = 0
-            if origin:
-                edit.item, nth = origin
-            item = self._netrc_item_cached(items, edit.item)
-            if kind != ADD and item is None:
-                edit.problem = f"Bitwarden {edit.item} not found or not unique"
-            if kind != ADD and item is not None:
-                notes = (item.get("notes") or "").replace("\r\n", "\n")
-                name = (mine or before).host
-                same = [b for b in parse_netrc(notes) if b.host == name]
-                edit.template = same[nth] if nth < len(same) else None
-            if kind == CHANGE:
-                self._align_netrc_edit(edit, before)
-            edits.append(edit)
+        for host in [*sides.local, *(h for h in sides.state if h not in sides.local)]:
+            edit = self._netrc_edit(sides, host, items)
+            if edit is not None:
+                edits.append(edit)
         return edits, items
 
     @staticmethod
@@ -490,16 +645,19 @@ class NetrcSyncMixin:
             else:
                 edit.literal[index] = value
 
-    def _describe_netrc_edit(self, edit: NetrcEdit) -> str:
+    @staticmethod
+    def _netrc_edit_headline(edit: NetrcEdit) -> str:
         if edit.kind == REMOVE:
-            text = f"remove  {edit.host}"
-        elif edit.writes:
+            return f"remove  {edit.host}"
+        if edit.writes:
             targets = ", ".join(f'{t} of "{n}"' for n, t, _v in edit.writes)
-            text = f"{edit.kind:<7} {edit.host}: new {targets}"
-        elif edit.rewrite and edit.kind == CHANGE:
-            text = f"{edit.kind:<7} {edit.host} (block rewritten as written locally)"
-        else:
-            text = f"{edit.kind:<7} {edit.host}"
+            return f"{edit.kind:<7} {edit.host}: new {targets}"
+        if edit.rewrite and edit.kind == CHANGE:
+            return f"{edit.kind:<7} {edit.host} (block rewritten as written locally)"
+        return f"{edit.kind:<7} {edit.host}"
+
+    def _describe_netrc_edit(self, edit: NetrcEdit) -> str:
+        text = self._netrc_edit_headline(edit)
         references = [
             token
             for token in (edit.local.tokens() if edit.local else [])
@@ -510,117 +668,54 @@ class NetrcSyncMixin:
         conflict = " (changed in Bitwarden too)" if edit.conflict else ""
         return f"  {text}  [{edit.item}]{conflict}"
 
+    def _reference_problems_of(self, edit: NetrcEdit) -> List[str]:
+        problems = []
+        for reference in _edit_references(edit):
+            if not reference:
+                problems.append(f"{edit.host}: malformed reference")
+                continue
+            try:
+                self._netrc_value(*reference)
+            except Unresolved as error:
+                problems.append(f"{edit.host}: {error}")
+            except ListingFailed:
+                problems.append(f"{edit.host}: cannot list Bitwarden items")
+        return problems
+
+    def _edit_problems(self, edit: NetrcEdit) -> List[str]:
+        problems = []
+        if edit.problem:
+            problems.append(f"{edit.host}: {edit.problem}")
+        if _has_unsafe_value(edit):
+            problems.append(
+                f"{edit.host}: a new value has a quote or a backslash and "
+                "cannot be written unchanged into a netrc"
+            )
+        return problems + self._reference_problems_of(edit)
+
     def _netrc_problems(self, edits: List[NetrcEdit]) -> List[str]:
         problems = []
         for edit in edits:
-            if edit.problem:
-                problems.append(f"{edit.host}: {edit.problem}")
-            new_values = [value for _n, _t, value in edit.writes]
-            new_values += [
-                value
-                for value in edit.literal.values()
-                if not value.startswith("{{bw:")
-            ]
-            if any(UNSAFE_VALUE.search(value) for value in new_values):
-                problems.append(
-                    f"{edit.host}: a new value has a quote or a backslash and "
-                    "cannot be written unchanged into a netrc"
-                )
-            references = [
-                parse_reference(token)
-                for token in (edit.local.tokens() if edit.local else [])
-                if token.startswith("{{bw:")
-            ]
-            references += [(name, target) for name, target, _v in edit.writes]
-            for reference in references:
-                if not reference:
-                    problems.append(f"{edit.host}: malformed reference")
-                    continue
-                try:
-                    self._netrc_value(*reference)
-                except Unresolved as error:
-                    problems.append(f"{edit.host}: {error}")
-                except ListingFailed:
-                    problems.append(f"{edit.host}: cannot list Bitwarden items")
+            problems += self._edit_problems(edit)
         return problems
 
     def _apply_netrc_edits(
         self, edits: List[NetrcEdit], items: Dict[str, Optional[dict]]
     ) -> bool:
-        changed: Dict[str, dict] = {}
-        spans: Dict[str, List[Tuple[int, int, List[str]]]] = {}
-        added: Dict[str, List[str]] = {}
+        writes = NetrcWrites()
         for edit in edits:
             for name, target, value in edit.writes:
-                found = self._referenced_items(name) or []
-                if len(found) != 1:
-                    warn(f'Bitwarden "{name}" is not unique; {edit.host} not pushed')
+                if not self._push_to_referenced(
+                    writes.changed, (name, target), value, edit.host
+                ):
                     return False
-                referenced = changed.get(found[0]["id"], found[0])
-                if target in ("password", "username"):
-                    referenced.setdefault("login", {})[target] = value
-                else:
-                    for f in referenced.get("fields") or []:
-                        if f.get("name") == target.removeprefix("field:"):
-                            f["value"] = value
-                changed[referenced["id"]] = referenced
-            item = items.get(edit.item)
-            if edit.kind == ADD or (edit.template is None and edit.kind == CHANGE):
-                added.setdefault(edit.item, []).extend(edit.local.lines + [""])
-                continue
-            if item is None or edit.template is None:
-                continue
-            if edit.kind == REMOVE:
-                new_lines: List[str] = []
-            elif edit.literal:
-                new_lines = replace_tokens(edit.template.lines, edit.literal)
-            elif edit.rewrite:
-                new_lines = list(edit.local.lines)
-            else:
-                continue
-            item = changed.get(item["id"], item)
-            spans.setdefault(item["id"], []).append(
-                (edit.template.start, edit.template.end, new_lines)
-            )
-            changed[item["id"]] = item
-        for item_id, operations in spans.items():
-            item = changed[item_id]
-            lines = (item.get("notes") or "").replace("\r\n", "\n").split("\n")
-            for start, end, new_lines in sorted(operations, reverse=True):
-                stop = end + 1
-                lines[start:stop] = new_lines
-            item["notes"] = "\n".join(lines)
-        ok = all(self.bw_edit_item(item) for item in changed.values())
-        for item_name, lines in added.items():
-            ok = self._add_netrc_to_bitwarden(item_name, lines) and ok
+            _stage_edit(edit, items.get(edit.item), writes)
+        for item_id, operations in writes.spans.items():
+            _splice_notes(writes.changed[item_id], operations)
+        ok = all(self.bw_edit_item(item) for item in writes.changed.values())
+        for item_name, lines in writes.added.items():
+            ok = self._append_notes_block(item_name, lines, strip_end=True) and ok
         return ok
-
-    def _add_netrc_to_bitwarden(self, item_name: str, lines: List[str]) -> bool:
-        if system.run(["bw", "sync"], capture=True, check=False).returncode != 0:
-            return False
-        block = "\n".join(
-            [
-                f"# added from {system.hostname_short()} on {time.strftime('%Y-%m-%d')}",
-                *lines,
-            ]
-        ).rstrip("\n")
-        found = self.bw_items_named(item_name)
-        if found is None or len(found) > 1:
-            return False
-        if not found:
-            created = self.bw_create_item(
-                {
-                    "type": 2,
-                    "name": item_name,
-                    "notes": block,
-                    "secureNote": {"type": 0},
-                }
-            )
-            return created is not None
-        item = found[0]
-        notes = (item.get("notes") or "").rstrip("\n")
-        item["notes"] = f"{notes}\n\n{block}" if notes else block
-        return self.bw_edit_item(item)
 
     def push_netrc_file(self, new: str, item_name: str) -> str:
         """Write the local edits of ~/.netrc to Bitwarden after confirmation.
@@ -633,38 +728,11 @@ class NetrcSyncMixin:
         if not edits:
             log("~/.netrc: nothing to push")
             return NOTHING_TO_PUSH
-        print("\n~/.netrc -> Bitwarden:")
-        for edit in edits:
-            print(self._describe_netrc_edit(edit))
-        kept = []
-        for edit in edits:
-            if edit.kind == REMOVE:
-                too = " (it was changed there too)" if edit.conflict else ""
-                question = f"Remove {edit.host} from Bitwarden {edit.item}?{too}"
-            elif edit.conflict:
-                question = (
-                    f"{edit.host} was changed in Bitwarden {edit.item} too; "
-                    "overwrite it with the local block?"
-                )
-            else:
-                kept.append(edit)
-                continue
-            if system.prompt_yes_no(question, False):
-                kept.append(edit)
-        if not kept:
-            log("nothing left to push")
-            return NOTHING_TO_PUSH
-        problems = self._netrc_problems(kept)
-        if problems:
-            warn("nothing pushed; these changes cannot be written:")
-            for problem in problems:
-                print(f"  {problem}")
-            return FAILED
-        if not system.prompt_yes_no(f"Write {len(kept)} change(s) to Bitwarden?", True):
-            log("nothing pushed")
-            return DECLINED
-        if not self._apply_netrc_edits(kept, items):
-            warn("could not write every change to Bitwarden; see the messages above")
-            return FAILED
-        log(f"pushed {len(kept)} change(s) from ~/.netrc to Bitwarden")
-        return PUSHED
+        steps = PushSteps(
+            "~/.netrc",
+            self._describe_netrc_edit,
+            _push_question,
+            self._netrc_problems,
+            lambda kept: self._apply_netrc_edits(kept, items),
+        )
+        return push_edits(edits, steps)

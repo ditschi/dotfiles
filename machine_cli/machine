@@ -11,10 +11,13 @@
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import Callable, Optional, TypeVar
 
 # The implementation is the package next to this script (machine_cli/ in the
 # checkout). ~/.local/bin/machine is a symlink to this file, so resolving it
@@ -57,7 +60,9 @@ def _host_names(ctx, param, incomplete):
         names = [path.stem for path in hosts.glob("*.yml")]
     except Exception:  # completion must never print a traceback
         return []
-    return sorted(n for n in names if not n.startswith("_") and n.startswith(incomplete))
+    return sorted(
+        n for n in names if not n.startswith("_") and n.startswith(incomplete)
+    )
 
 
 def _offer_options_on_empty_word(base):
@@ -122,6 +127,59 @@ def _exit(code: int) -> None:
 
 PLAYBOOK_CHOICE = click.Choice(PLAYBOOKS)
 
+_Options = TypeVar("_Options")
+
+
+def _options(options: type[_Options]) -> Callable:
+    """Hand the parsed click options to the command as one `options` object.
+
+    The `click.option` declarations stay on the command, so names, defaults and help
+    texts are unchanged; the option names are the fields of the dataclass."""
+
+    def decorate(command: Callable[[_Options], None]) -> Callable:
+        @functools.wraps(command)
+        def wrapper(**parsed) -> None:
+            command(options(**parsed))
+
+        return wrapper
+
+    return decorate
+
+
+@dataclasses.dataclass
+class SetupOptions:
+    context: Optional[str]
+    device: Optional[str]
+    features: tuple[str, ...]
+    yes: bool
+    local: bool
+    limit: str
+    playbook: str
+    skip_ansible: bool
+    skip_dotfiles: bool
+    no_become: bool
+
+    def namespace(self) -> types.SimpleNamespace:
+        """What `cmd_setup` reads; no feature selected is None."""
+        args = types.SimpleNamespace(**vars(self), command="setup")
+        args.features = list(self.features) or None
+        return args
+
+
+@dataclasses.dataclass
+class UpdateOptions:
+    system: bool
+    force: bool
+    check: bool
+    json: bool
+    auto: bool
+    skip_ansible: bool
+    resume_from: str
+    resume_result: str
+
+    def namespace(self) -> types.SimpleNamespace:
+        return types.SimpleNamespace(**vars(self))
+
 
 @app.command(help="Bootstrap this host or --limit HOST")
 @click.option("--context", type=click.Choice(CONTEXTS), help="private or work")
@@ -143,45 +201,22 @@ PLAYBOOK_CHOICE = click.Choice(PLAYBOOKS)
 @click.option("--skip-ansible", is_flag=True)
 @click.option("--skip-dotfiles", is_flag=True)
 @click.option("--no-become", is_flag=True)
-def setup(
-    context,
-    device,
-    features,
-    yes,
-    local,
-    limit,
-    playbook,
-    skip_ansible,
-    skip_dotfiles,
-    no_become,
-) -> None:
-    args = types.SimpleNamespace(
-        context=context,
-        device=device,
-        features=list(features) or None,
-        yes=yes,
-        local=local,
-        limit=limit,
-        playbook=playbook,
-        skip_ansible=skip_ansible,
-        skip_dotfiles=skip_dotfiles,
-        no_become=no_become,
-        command="setup",
-    )
-    _exit(Machine().cmd_setup(args))
+@_options(SetupOptions)
+def setup(options: SetupOptions) -> None:
+    _exit(Machine().cmd_setup(options.namespace()))
 
 
 @app.command(
     help="Run only the steps the incoming changes need (--check: show them, change nothing)"
 )
-@click.option("--system", "apply_system", is_flag=True)
+@click.option("--system", is_flag=True)
 @click.option(
     "--force",
     is_flag=True,
     help="put only conflicting local changes into the stash and update (no prompt)",
 )
 @click.option("--check", is_flag=True, help="read-only plan")
-@click.option("--json", "json_", is_flag=True, help="with --check: machine-readable")
+@click.option("--json", is_flag=True, help="with --check: machine-readable")
 @click.option(
     "--auto", is_flag=True, help="background mode: apply home-only changes unattended"
 )
@@ -194,20 +229,9 @@ def setup(
 # runs the remaining steps with this revision's code. Keep these options stable.
 @click.option("--resume-from", default="", hidden=True)
 @click.option("--resume-result", default="", hidden=True)
-def update(
-    apply_system, force, check, json_, auto, skip_ansible, resume_from, resume_result
-) -> None:
-    args = types.SimpleNamespace(
-        system=apply_system,
-        force=force,
-        check=check,
-        json=json_,
-        auto=auto,
-        skip_ansible=skip_ansible,
-        resume_from=resume_from,
-        resume_result=resume_result,
-    )
-    _exit(Machine().cmd_update(args))
+@_options(UpdateOptions)
+def update(options: UpdateOptions) -> None:
+    _exit(Machine().cmd_update(options.namespace()))
 
 
 @app.command(
@@ -273,23 +297,30 @@ def _ssh_run(action: str, run) -> None:
 )
 @click.option("--yes", is_flag=True)
 def ssh_sync_cmd(yes) -> None:
-    _ssh_run("sync", lambda cli: cli.cmd_ssh(types.SimpleNamespace(action="sync", yes=yes)))
+    _ssh_run(
+        "sync", lambda cli: cli.cmd_ssh(types.SimpleNamespace(action="sync", yes=yes))
+    )
 
 
 @ssh_group.command(name="rotate", help="replace the host's SSH key with a new one")
 @click.option("--yes", is_flag=True)
 def ssh_rotate_cmd(yes) -> None:
     _ssh_run(
-        "rotate", lambda cli: cli.cmd_ssh(types.SimpleNamespace(action="rotate", yes=yes))
+        "rotate",
+        lambda cli: cli.cmd_ssh(types.SimpleNamespace(action="rotate", yes=yes)),
     )
 
 
-@ssh_group.command(name="pull", help="write the host list from Bitwarden to ~/.ssh/config.d")
+@ssh_group.command(
+    name="pull", help="write the host list from Bitwarden to ~/.ssh/config.d"
+)
 def ssh_pull_cmd() -> None:
     _ssh_run("pull", lambda cli: cli.pull_ssh_host_list(interactive=True))
 
 
-@ssh_group.command(name="add", help="add a host to the host list or ~/.ssh/config.local")
+@ssh_group.command(
+    name="add", help="add a host to the host list or ~/.ssh/config.local"
+)
 @click.argument("alias", required=False, default="")
 def ssh_add_cmd(alias) -> None:
     _ssh_run("add", lambda cli: cli.cmd_ssh_add(alias))
@@ -337,12 +368,16 @@ def secrets_sync_cmd() -> None:
 
 
 @app.command(help="update state, local changes and host config (-v: in full)")
-@click.option("-v", "--verbose", is_flag=True, help="also list files and show the configs")
+@click.option(
+    "-v", "--verbose", is_flag=True, help="also list files and show the configs"
+)
 def status(verbose) -> None:
     _exit(Machine().cmd_status(verbose))
 
 
-@app.command(name="repo", help="print the path of the live checkout (~/.local/bin/machine)")
+@app.command(
+    name="repo", help="print the path of the live checkout (~/.local/bin/machine)"
+)
 def repo_cmd() -> None:
     checkout, reason = system.linked_repo()
     if checkout is None:
@@ -378,14 +413,16 @@ def completion_cmd(shell) -> None:
 
 
 @app.command(
-    name="attention", help="list and resolve open items (also: machine without arguments)"
+    name="attention",
+    help="list and resolve open items (also: machine without arguments)",
 )
 def attention_cmd() -> None:
     _exit(Machine().cmd_attention())
 
 
 @app.command(
-    name="disk", help="filesystems low on space (--record: only update the prompt state)"
+    name="disk",
+    help="filesystems low on space (--record: only update the prompt state)",
 )
 @click.option("--record", is_flag=True, help="no output; used by the user timer")
 def disk_cmd(record) -> None:

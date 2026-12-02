@@ -32,21 +32,27 @@ class FakeApi(st.Api):
         self.calls = []
         self.timeouts = []
 
+    def _db_file(self, path):
+        folder = path.split("folder=")[1].split("&")[0]
+        if folder in self.known | self.deleted:
+            return 200, {"global": {"deleted": folder in self.deleted}}
+        return 404, "No such object in the index"
+
+    def _defaults_ignores(self, method, body):
+        if method == "PUT":
+            self.defaults = list(body["lines"])
+            return 200, None
+        return 200, {"lines": list(self.defaults)}
+
     def call(self, method, path, body=None, timeout=10):
         self.calls.append((method, path, body))
         self.timeouts.append(timeout)
         if self.status != 200:
             return self.status, None
         if path.startswith("db/file?"):
-            folder = path.split("folder=")[1].split("&")[0]
-            if folder in self.known | self.deleted:
-                return 200, {"global": {"deleted": folder in self.deleted}}
-            return 404, "No such object in the index"
+            return self._db_file(path)
         if path == "config/defaults/ignores":
-            if method == "PUT":
-                self.defaults = list(body["lines"])
-                return 200, None
-            return 200, {"lines": list(self.defaults)}
+            return self._defaults_ignores(method, body)
         return 404, ""
 
 
@@ -335,6 +341,14 @@ def _wire(host, tmp_path, monkeypatch, folders, api):
     return machine
 
 
+def _run_step(host, tmp_path, monkeypatch, folders, api, device="desktop"):
+    """Wire the folders to the fake API and run the step with the feature on."""
+    machine = _wire(host, tmp_path, monkeypatch, folders, api)
+    _profile(machine, ["syncthing"], device=device)
+    machine.run_syncthing_ignores()
+    return machine
+
+
 def test_step_does_nothing_without_the_feature(host, monkeypatch):
     machine, _ = host
     _profile(machine, ["zsh-full"])
@@ -388,17 +402,13 @@ def test_step_is_quiet_when_syncthing_is_not_running_and_all_is_in_place(
     host, tmp_path, monkeypatch, messages
 ):
     docs = _folder(tmp_path, "docs", stignore=HEAD, shared="x\n")
-    machine = _wire(host, tmp_path, monkeypatch, [docs], FakeApi(status=0))
-    _profile(machine, ["syncthing"])
-    machine.run_syncthing_ignores()
+    _run_step(host, tmp_path, monkeypatch, [docs], FakeApi(status=0))
     assert messages == []
 
 
 def test_step_warns_when_the_api_key_is_rejected(host, tmp_path, monkeypatch, messages):
     docs = _folder(tmp_path, "docs", stignore=HEAD, shared="x\n")
-    machine = _wire(host, tmp_path, monkeypatch, [docs], FakeApi(status=403))
-    _profile(machine, ["syncthing"])
-    machine.run_syncthing_ignores()
+    _run_step(host, tmp_path, monkeypatch, [docs], FakeApi(status=403))
     assert any("API key" in m for m in messages)
 
 

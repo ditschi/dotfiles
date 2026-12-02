@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable, List, Set
@@ -11,6 +14,16 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 ANSIBLE = REPO / "ansible"
 sys.path.insert(0, str(REPO))
+
+
+def run_play_on_localhost(tmp_path: Path, play: dict) -> subprocess.CompletedProcess:
+    """Run `play` (vars and roles or tasks) on localhost as tmp_path/play.yml."""
+    header = {"hosts": "localhost", "connection": "local", "gather_facts": False}
+    playbook = tmp_path / "play.yml"
+    playbook.write_text(json.dumps([{**header, **play}]), encoding="utf-8")
+    command = ["ansible-playbook", "-i", "localhost,", str(playbook)]
+    environment = {**os.environ, "ANSIBLE_NOCOLOR": "1"}
+    return subprocess.run(command, env=environment, capture_output=True, text=True)
 
 
 def load_group_vars() -> dict:

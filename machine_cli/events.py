@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -36,34 +37,41 @@ def _trim(path: Path, max_bytes: int) -> None:
     path.write_bytes(b"".join(reversed(kept)))
 
 
-def record(
-    state_dir: Path,
-    event: str,
-    outcome: str,
-    reason: Optional[str] = None,
-    duration: Optional[float] = None,
-    revision: Optional[str] = None,
-    context: Optional[str] = None,
-    device: Optional[str] = None,
-    max_bytes: int = MAX_BYTES,
-) -> None:
+@dataclass(frozen=True)
+class Event:
+    """One log entry; empty optional fields are left out of the line."""
+
+    event: str
+    outcome: str
+    reason: Optional[str] = None
+    duration: Optional[float] = None
+    revision: Optional[str] = None
+    context: Optional[str] = None
+    device: Optional[str] = None
+
+    def entry(self) -> dict[str, object]:
+        entry: dict[str, object] = {
+            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "event": _code(self.event),
+            "outcome": _code(self.outcome),
+        }
+        if self.reason:
+            entry["reason"] = _code(self.reason)
+        if self.duration is not None:
+            entry["duration_s"] = round(float(self.duration), 1)
+        if self.revision:
+            entry["rev"] = _code(self.revision, 12)
+        if self.context:
+            entry["context"] = _code(self.context)
+        if self.device:
+            entry["device"] = _code(self.device)
+        return entry
+
+
+def record(state_dir: Path, event: Event, max_bytes: int = MAX_BYTES) -> None:
     """Append one event; never raises."""
     try:
-        entry = {
-            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "event": _code(event),
-            "outcome": _code(outcome),
-        }
-        if reason:
-            entry["reason"] = _code(reason)
-        if duration is not None:
-            entry["duration_s"] = round(float(duration), 1)
-        if revision:
-            entry["rev"] = _code(revision, 12)
-        if context:
-            entry["context"] = _code(context)
-        if device:
-            entry["device"] = _code(device)
+        entry = event.entry()
         state_dir.mkdir(parents=True, exist_ok=True)
         path = state_dir / LOG_NAME
         with path.open("a", encoding="utf-8") as handle:

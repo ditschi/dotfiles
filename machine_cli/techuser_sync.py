@@ -1,5 +1,7 @@
 """Technical-user passwords: Azure Key Vault is the source, Bitwarden follows (spec techuser-password-sync)."""
 
+# aihealth: disable=primitive_obsession -- user names, vaults, secrets and flags are plain strings, dicts and bools
+
 from __future__ import annotations
 
 import os
@@ -32,6 +34,42 @@ SECRET_PROBLEMS = {
 }
 
 
+def _value_from_file(path: Path, value: Optional[str]) -> Optional[str]:
+    """`value` after the assignments of AZKV_TECHUSERS in the env file `path`."""
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = ASSIGNMENT.match(line)
+        if not match:
+            continue
+        try:
+            value = " ".join(shlex.split(match.group(1), comments=True))
+        except ValueError:
+            warn(f"cannot parse {TECHUSERS_KEY} in {path}")
+    return value
+
+
+def _parse_mapping(value: str) -> Dict[str, Tuple[str, str]]:
+    mapping: Dict[str, Tuple[str, str]] = {}
+    for entry in value.split():
+        match = ENTRY.match(entry)
+        if match:
+            mapping[match.group(1)] = (match.group(2), match.group(3))
+        else:
+            warn(
+                f"{TECHUSERS_KEY}: ignoring '{entry.split('=')[0]}', expected user=vault/secret"
+            )
+    return mapping
+
+
+def _failure_reason(stderr: str) -> str:
+    """Why `az` gave no secret: a reason about the secret, else "login"."""
+    if any(marker in stderr for marker in OUT_OF_REACH):
+        return "login"
+    for marker, reason in SECRET_PROBLEMS.items():
+        if marker in stderr:
+            return reason
+    return "login"
+
+
 class TechuserSyncMixin:
     @property
     def azure_notice_path(self) -> Path:
@@ -45,29 +83,12 @@ class TechuserSyncMixin:
         value: Optional[str] = None
         for name in (".env", ".env.host", ".env.local"):
             path = self.home / name
-            if not path.is_file():
-                continue
-            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-                match = ASSIGNMENT.match(line)
-                if not match:
-                    continue
-                try:
-                    value = " ".join(shlex.split(match.group(1), comments=True))
-                except ValueError:
-                    warn(f"cannot parse {TECHUSERS_KEY} in {path}")
+            if path.is_file():
+                value = _value_from_file(path, value)
         if value is None:
             # a plain env file keeps the quotes around the value in the environment
             value = os.environ.get(TECHUSERS_KEY, "").replace('"', "").replace("'", "")
-        mapping: Dict[str, Tuple[str, str]] = {}
-        for entry in value.split():
-            match = ENTRY.match(entry)
-            if match:
-                mapping[match.group(1)] = (match.group(2), match.group(3))
-            else:
-                warn(
-                    f"{TECHUSERS_KEY}: ignoring '{entry.split('=')[0]}', expected user=vault/secret"
-                )
-        return mapping
+        return _parse_mapping(value)
 
     def keyvault_secret(self, vault: str, secret: str) -> Tuple[Optional[str], str]:
         """(password, "") or (None, reason); reason "login" means az or the vault is out of reach."""
@@ -95,13 +116,7 @@ class TechuserSyncMixin:
         value = (result.stdout or "").rstrip("\n")
         if result.returncode == 0 and value:
             return value, ""
-        stderr = result.stderr or ""
-        if any(marker in stderr for marker in OUT_OF_REACH):
-            return None, "login"
-        for marker, reason in SECRET_PROBLEMS.items():
-            if marker in stderr:
-                return None, reason
-        return None, "login"
+        return None, _failure_reason(result.stderr or "")
 
     def _techuser_bitwarden_ready(self, login: bool) -> bool:
         if not system.have("bw"):
@@ -149,6 +164,26 @@ class TechuserSyncMixin:
         Only a differing password is written. Items are never created, and a missing
         az login is an attention item, not a failure."""
         users = self.techuser_mapping()
+        stop = self._techuser_preflight(users, interactive, login)
+        if stop is not None:
+            return stop
+        system.run(["bw", "sync"], capture=True, check=False)
+        counts = self._sync_techuser_users(users)
+        if counts is None:
+            return 1 if interactive else 0
+        failed = bool(counts["failed"])
+        self.clear_azure_notice()
+        log(
+            "technical user passwords: "
+            f"{counts['updated']} updated, {counts['equal']} already equal"
+            + (f", {counts['failed']} not synced" if failed else "")
+        )
+        return 1 if failed and interactive else 0
+
+    def _techuser_preflight(
+        self, users: Dict[str, Tuple[str, str]], interactive: bool, login: bool
+    ) -> Optional[int]:
+        """The exit code when there is nothing to sync or a tool is missing, else None."""
         if not users:
             self.clear_azure_notice()
             if interactive:
@@ -160,31 +195,28 @@ class TechuserSyncMixin:
             return 1 if interactive else 0
         if not self._techuser_bitwarden_ready(interactive or login):
             return 1 if interactive else 0
-        system.run(["bw", "sync"], capture=True, check=False)
-        failed = False
+        return None
+
+    def _sync_techuser_users(
+        self, users: Dict[str, Tuple[str, str]]
+    ) -> Optional[Dict[str, int]]:
+        """Counts per outcome, or None when az or the vault is out of reach."""
         counts = {"updated": 0, "equal": 0, "failed": 0}
         for user, (vault, secret) in users.items():
             password, reason = self.keyvault_secret(vault, secret)
-            if password is None:
-                if reason == "login":
-                    self.record_azure_notice()
-                    warn(
-                        "technical user passwords not synced: az is not logged in or "
-                        f"{vault} is not reachable (listed in machine attention)"
-                    )
-                    return 1 if interactive else 0
+            if password is not None:
+                counts[self._sync_techuser_item(user, password)] += 1
+            elif reason == "login":
+                self.record_azure_notice()
+                warn(
+                    "technical user passwords not synced: az is not logged in or "
+                    f"{vault} is not reachable (listed in machine attention)"
+                )
+                return None
+            else:
                 warn(f"{user}: Key Vault {vault}: {reason}")
                 counts["failed"] += 1
-                continue
-            counts[self._sync_techuser_item(user, password)] += 1
-        failed = bool(counts["failed"])
-        self.clear_azure_notice()
-        log(
-            "technical user passwords: "
-            f"{counts['updated']} updated, {counts['equal']} already equal"
-            + (f", {counts['failed']} not synced" if failed else "")
-        )
-        return 1 if failed and interactive else 0
+        return counts
 
     def _sync_techuser_item(self, user: str, password: str) -> str:
         """ "updated", "equal" or "failed"."""

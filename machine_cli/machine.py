@@ -114,11 +114,13 @@ class Machine(
             context = device = revision = ""
         events.record(
             self.state_dir,
-            event,
-            outcome,
-            reason=reason,
-            duration=duration,
-            revision=revision,
-            context=context,
-            device=device,
+            events.Event(
+                event,
+                outcome,
+                reason=reason,
+                duration=duration,
+                revision=revision,
+                context=context,
+                device=device,
+            ),
         )

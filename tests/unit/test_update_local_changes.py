@@ -11,6 +11,7 @@ from update_helpers import (
     git_out,
     load_cli,
     machine_system,
+    make_overlapping_change,
     make_conflict,
     push_change,
     run_update,
@@ -82,10 +83,7 @@ def test_update_conflict_stash_choice_updates_and_lists_the_entry(
 
 def test_update_keeps_cleanly_merging_overlap(update_env):
     machine, repo, other, _home, _calls = update_env
-    push_change(other, "home/dot_lines", "a\nb\nc\nd\ne\n")
-    git_out("pull", "-q", "--ff-only", cwd=repo)
-    push_change(other, "home/dot_lines", "A\nb\nc\nd\ne\n")
-    (repo / "home/dot_lines").write_text("a\nb\nc\nd\nE\n")
+    make_overlapping_change(repo, other)
 
     plan = machine.update_plan(fetch=True)
     assert plan["merged"] == ["home/dot_lines"] and plan["blockers"] == []
@@ -340,9 +338,11 @@ def overrides(tmp_path):
 def test_new_text_moves_only_when_selected(overrides):
     lo, shared, local, backup = overrides
     shared.write_text("echo base\n" + BLOCK)
-    assert lo.relocate_text(shared, local, backup).moved == []
+    assert lo.relocate_text(lo.OverrideFiles(shared, local, backup)).moved == []
     assert shared.read_text().endswith(BLOCK) and not local.exists()
-    report = lo.relocate_text(shared, local, backup, select=lambda chunks: chunks)
+    report = lo.relocate_text(
+        lo.OverrideFiles(shared, local, backup), select=lambda chunks: chunks
+    )
     assert len(report.moved) == 1
     assert shared.read_text() == "echo base\n"
     assert BLOCK in local.read_text() and "machine-local begin:" in local.read_text()
@@ -378,18 +378,22 @@ def test_bashrc_override_selection_shows_full_colored_diff(
 def test_known_text_is_removed_silently_and_conflict_is_kept(overrides):
     lo, shared, local, backup = overrides
     shared.write_text("echo base\n" + BLOCK)
-    lo.relocate_text(shared, local, backup, select=lambda chunks: chunks)
+    lo.relocate_text(
+        lo.OverrideFiles(shared, local, backup), select=lambda chunks: chunks
+    )
     shared.write_text("echo base\n" + BLOCK)
     assert lo.text_pending(shared, local)
-    report = lo.relocate_text(shared, local, backup)
+    report = lo.relocate_text(lo.OverrideFiles(shared, local, backup))
     assert report.removed and shared.read_text() == "echo base\n"
 
     changed = BLOCK.replace("X=1", "X=2")
     shared.write_text("echo base\n" + changed)
-    report = lo.relocate_text(shared, local, backup)
+    report = lo.relocate_text(lo.OverrideFiles(shared, local, backup))
     assert report.conflicts and changed in shared.read_text()
     assert "X=1" in local.read_text()
-    lo.relocate_text(shared, local, backup, resolve=lambda *a: "shared")
+    lo.relocate_text(
+        lo.OverrideFiles(shared, local, backup), resolve=lambda *a: "shared"
+    )
     assert "X=2" in local.read_text() and shared.read_text() == "echo base\n"
 
 

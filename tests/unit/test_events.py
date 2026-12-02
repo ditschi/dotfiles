@@ -22,14 +22,19 @@ def _lines(directory: Path) -> list[dict]:
 
 
 def test_appends_one_json_line_per_event(tmp_path: Path):
-    events.record(tmp_path, "update-auto", "applied", duration=1.26, revision="abc1234")
     events.record(
         tmp_path,
-        "update-auto",
-        "reverted",
-        "zsh-unhealthy",
-        context="work",
-        device="desktop",
+        events.Event("update-auto", "applied", duration=1.26, revision="abc1234"),
+    )
+    events.record(
+        tmp_path,
+        events.Event(
+            "update-auto",
+            "reverted",
+            "zsh-unhealthy",
+            context="work",
+            device="desktop",
+        ),
     )
 
     first, second = _lines(tmp_path)
@@ -43,9 +48,11 @@ def test_appends_one_json_line_per_event(tmp_path: Path):
 def test_only_whitelisted_fields_and_no_free_text(tmp_path: Path):
     events.record(
         tmp_path,
-        "env",
-        "failed",
-        reason="/home/me/.env: bad token SECRET=abc123 for user",
+        events.Event(
+            "env",
+            "failed",
+            reason="/home/me/.env: bad token SECRET=abc123 for user",
+        ),
     )
 
     (entry,) = _lines(tmp_path)
@@ -65,7 +72,9 @@ def test_only_whitelisted_fields_and_no_free_text(tmp_path: Path):
 
 def test_size_cap_drops_oldest_lines(tmp_path: Path):
     for index in range(40):
-        events.record(tmp_path, "usage", "invoked", f"cmd{index}", max_bytes=1024)
+        events.record(
+            tmp_path, events.Event("usage", "invoked", f"cmd{index}"), max_bytes=1024
+        )
 
     path = tmp_path / events.LOG_NAME
     assert path.stat().st_size <= 1024
@@ -79,7 +88,7 @@ def test_unwritable_state_directory_does_not_raise(tmp_path: Path):
     locked.mkdir()
     locked.chmod(0o500)
     try:
-        events.record(locked, "usage", "invoked", "status")
+        events.record(locked, events.Event("usage", "invoked", "status"))
     finally:
         locked.chmod(0o700)
     assert not (locked / events.LOG_NAME).exists()
@@ -88,4 +97,4 @@ def test_unwritable_state_directory_does_not_raise(tmp_path: Path):
 def test_state_path_that_is_a_file_does_not_raise(tmp_path: Path):
     blocker = tmp_path / "blocker"
     blocker.write_text("x")
-    events.record(blocker / "state", "usage", "invoked", "status")
+    events.record(blocker / "state", events.Event("usage", "invoked", "status"))

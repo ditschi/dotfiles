@@ -57,9 +57,10 @@ class Steps:
         finally:
             logger.removeHandler(capture)
         # cmd_env_pull and friends report failure through their return code.
-        if result is False or (
-            isinstance(result, int) and not isinstance(result, bool) and result != 0
-        ):
+        failed = result is False
+        if isinstance(result, int) and not isinstance(result, bool):
+            failed = result != 0
+        if failed:
             self.results[name] = (FAILED, capture.last or f"returned {result}")
             return False
         self.results[name] = (OK, "")

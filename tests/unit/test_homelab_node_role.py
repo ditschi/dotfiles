@@ -12,7 +12,7 @@ import subprocess
 import pytest
 import yaml
 
-from package_sets import ANSIBLE
+from package_sets import ANSIBLE, run_play_on_localhost
 
 ROLE = ANSIBLE / "roles/homelab_node"
 TASKS = ROLE / "tasks/main.yml"
@@ -30,15 +30,18 @@ def _tasks(items=None):
             yield from _tasks(task.get(key) or [])
 
 
+def _command_line(args):
+    if isinstance(args, dict):
+        args = " ".join(map(str, args.get("argv") or [args.get("cmd", "")]))
+    return str(args)
+
+
 def _commands():
     """Every command line the role runs (command and shell tasks)."""
     for task in _tasks():
         for module in ("ansible.builtin.command", "ansible.builtin.shell"):
             if module in task:
-                args = task[module]
-                if isinstance(args, dict):
-                    args = " ".join(map(str, args.get("argv") or [args.get("cmd", "")]))
-                yield str(args)
+                yield _command_line(task[module])
 
 
 def test_role_never_touches_containers_reboots_or_data_roots():
@@ -55,18 +58,20 @@ def test_role_never_touches_containers_reboots_or_data_roots():
             assert command in ("docker --version", "docker compose version"), command
 
 
+def _records_only_the_state_name(task, text):
+    if not task.get("ansible.builtin.set_fact"):
+        return False
+    return "age_key" in text and "homelab_node_status" in text
+
+
 def test_tasks_reading_or_writing_the_age_key_hide_their_values():
     for task in _tasks():
         text = json.dumps(task)
         if "homelab_age_private_key" in text or "keys.txt" in text:
             if task.get("ansible.builtin.file") or "block" in task:
                 continue  # directories only, or a block whose tasks are checked
-            if (
-                task.get("ansible.builtin.set_fact")
-                and "age_key" in text
-                and "homelab_node_status" in text
-            ):
-                continue  # records only the state name
+            if _records_only_the_state_name(task, text):
+                continue
             assert task.get("no_log") is True, task.get("name")
 
 
@@ -184,39 +189,20 @@ needs_ansible = pytest.mark.skipif(
 @needs_ansible
 def test_refused_setup_changes_nothing_but_the_status(tmp_path):
     status = tmp_path / "state/homelab-node.json"
-    playbook = tmp_path / "play.yml"
-    playbook.write_text(
-        json.dumps(
-            [
-                {
-                    "hosts": "localhost",
-                    "connection": "local",
-                    "gather_facts": False,
-                    "vars": {
-                        "machine_login_user": "root",
-                        "homelab_node_status_file": str(status),
-                        "homelab_node": {
-                            "host": "contabo",
-                            "user": "root",
-                            "clone": "/opt/homelab",
-                            "managed_clone": True,
-                            "ci_restrict": False,
-                            "problems": [
-                                "homelab.user is root; the deploy user must not be root"
-                            ],
-                        },
-                    },
-                    "roles": [{"role": str(ROLE)}],
-                }
-            ]
-        ),
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        ["ansible-playbook", "-i", "localhost,", str(playbook)],
-        env={**os.environ, "ANSIBLE_NOCOLOR": "1"},
-        capture_output=True,
-        text=True,
+    play_vars = {
+        "machine_login_user": "root",
+        "homelab_node_status_file": str(status),
+        "homelab_node": {
+            "host": "contabo",
+            "user": "root",
+            "clone": "/opt/homelab",
+            "managed_clone": True,
+            "ci_restrict": False,
+            "problems": ["homelab.user is root; the deploy user must not be root"],
+        },
+    }
+    result = run_play_on_localhost(
+        tmp_path, {"vars": play_vars, "roles": [{"role": str(ROLE)}]}
     )
     assert result.returncode == 0, result.stdout + result.stderr
     data = json.loads(status.read_text())

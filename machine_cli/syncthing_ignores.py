@@ -1,5 +1,7 @@
 """Shared Syncthing ignore rules: `.stglobalignore` per folder, loaded by `.stignore`."""
 
+# aihealth: disable=primitive_obsession -- folder ids, ignore lines and HTTP status are plain strings and ints
+
 from __future__ import annotations
 
 import http.client
@@ -43,20 +45,30 @@ class Folder:
     paused: bool
 
 
-def find_config(home: Path) -> Optional[Path]:
-    """The live config.xml: what `syncthing paths` prints, else the first existing one."""
-    if system.have("syncthing"):
-        result = system.run(["syncthing", "paths"], check=False, capture=True)
-        lines = (result.stdout or "").splitlines() if result.returncode == 0 else []
-        for i, line in enumerate(lines[:-1]):
-            if line.strip() == "Configuration file:":
-                path = Path(lines[i + 1].strip())
-                return path if path.is_file() else None
+def _reported_config() -> Optional[Path]:
+    """The config file `syncthing paths` names, None when it names none."""
+    result = system.run(["syncthing", "paths"], check=False, capture=True)
+    lines = (result.stdout or "").splitlines() if result.returncode == 0 else []
+    for i, line in enumerate(lines[:-1]):
+        if line.strip() == "Configuration file:":
+            return Path(lines[i + 1].strip())
+    return None
+
+
+def _first_existing_config(home: Path) -> Optional[Path]:
     for directory in (".local/state/syncthing", ".config/syncthing"):
         path = home / directory / "config.xml"
         if path.is_file():
             return path
     return None
+
+
+def find_config(home: Path) -> Optional[Path]:
+    """The live config.xml: what `syncthing paths` prints, else the first existing one."""
+    reported = _reported_config() if system.have("syncthing") else None
+    if reported is not None:
+        return reported if reported.is_file() else None
+    return _first_existing_config(home)
 
 
 def folders(config: Path, home: Path) -> list[Folder]:
@@ -96,26 +108,32 @@ def wired(lines: list[str], has_shared: bool) -> list[str]:
     return [*([INCLUDE] if has_shared else []), UNIGNORE, *rest]
 
 
+def _gui_text(gui: Optional[ET.Element], tag: str) -> str:
+    return (gui.findtext(tag) if gui is not None else "") or ""
+
+
+def _build_opener(scheme: str) -> urllib.request.OpenerDirector:
+    # The GUI certificate is self-signed; the address is the local instance.
+    handlers: list = [urllib.request.ProxyHandler({})]  # never send the key to a proxy
+    if scheme == "https":
+        handlers.append(
+            urllib.request.HTTPSHandler(context=ssl._create_unverified_context())
+        )
+    return urllib.request.build_opener(*handlers)
+
+
 class Api:
     """The REST interface of the running Syncthing, from config.xml."""
 
     def __init__(self, config: Path) -> None:
         gui = ET.parse(config).getroot().find("gui")
-        address = (gui.findtext("address") if gui is not None else "") or ""
+        address = _gui_text(gui, "address")
         scheme = "https" if gui is not None and gui.get("tls") == "true" else "http"
         if address.startswith("/") or address.startswith(":"):
             address = ""  # a unix socket or an address without a host
         self.base = f"{scheme}://{address}/rest/" if address else ""
-        self.key = (gui.findtext("apikey") if gui is not None else "") or ""
-        # The GUI certificate is self-signed; the address is the local instance.
-        handlers: list = [
-            urllib.request.ProxyHandler({})
-        ]  # never send the key to a proxy
-        if scheme == "https":
-            handlers.append(
-                urllib.request.HTTPSHandler(context=ssl._create_unverified_context())
-            )
-        self.opener = urllib.request.build_opener(*handlers)
+        self.key = _gui_text(gui, "apikey")
+        self.opener = _build_opener(scheme)
 
     def call(
         self, method: str, path: str, body: object = None, timeout: float = 10
@@ -158,9 +176,30 @@ def global_state(api: Api, folder_id: str) -> str:
         return "unknown"
     if status in (401, 403):
         return "rejected"
-    if status == 200 and isinstance(body, dict) and body.get("global"):
-        return "deleted" if body["global"].get("deleted") else "present"
+    if status == 200 and isinstance(body, dict):
+        state = body.get("global")
+        if state:
+            return "deleted" if state.get("deleted") else "present"
     return "no answer"
+
+
+def _is_shared_conflict(copy: Path) -> bool:
+    match = CONFLICT.match(copy.name)
+    if not match:
+        return False
+    return match.group(1) + match.group(2) == GLOBAL and copy.is_file()
+
+
+def _resolve_conflict(copy: Path, shared: Path) -> str:
+    """Remove the copy when it equals the shared file; the message for the log."""
+    if shared.is_file() and copy.read_bytes() == shared.read_bytes():
+        copy.unlink()
+        return f"{copy}: removed (same content as {GLOBAL})"
+    if shared.is_file():
+        return (
+            f"{copy}: conflict copy with other rules; compare it with {GLOBAL} by hand"
+        )
+    return f"{copy}: conflict copy of a missing {GLOBAL}; check it by hand"
 
 
 def clean_conflicts(path: Path) -> list[str]:
@@ -168,21 +207,10 @@ def clean_conflicts(path: Path) -> list[str]:
     shared = path / GLOBAL
     messages = []
     for copy in sorted(path.glob("*sync-conflict-*")):
-        match = CONFLICT.match(copy.name)
-        if not match or match.group(1) + match.group(2) != GLOBAL or not copy.is_file():
+        if not _is_shared_conflict(copy):
             continue
         try:
-            if shared.is_file() and copy.read_bytes() == shared.read_bytes():
-                copy.unlink()
-                messages.append(f"{copy}: removed (same content as {GLOBAL})")
-            elif shared.is_file():
-                messages.append(
-                    f"{copy}: conflict copy with other rules; compare it with {GLOBAL} by hand"
-                )
-            else:
-                messages.append(
-                    f"{copy}: conflict copy of a missing {GLOBAL}; check it by hand"
-                )
+            messages.append(_resolve_conflict(copy, shared))
         except OSError as error:
             messages.append(f"{copy}: {error}")
     return messages
@@ -201,6 +229,64 @@ def _write_lines(path: Path, lines: list[str]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", errors="surrogateescape")
 
 
+def _waiting(state: str, done: list[str]) -> str:
+    reason = {
+        "present": f"{GLOBAL} exists on another device and has not arrived yet",
+        "rejected": f"Syncthing rejected the API key; {GLOBAL} not checked",
+    }.get(state, f"no {GLOBAL} yet (Syncthing not reachable or folder paused)")
+    return f"waiting: {reason}" + (f" ({done[0]})" if done else "")
+
+
+@dataclass
+class _Wiring:
+    """One folder while its `.stignore` and shared file are brought in place."""
+
+    api: Api
+    folder: Folder
+    rules_text: str
+    lines: list[str]
+    bom: bool
+    done: list[str]
+
+    def unignore_without_shared(self) -> None:
+        # Without the file there is no include line (it would put the folder into an
+        # error state), but the un-ignore line, so that the file can arrive.
+        if self.bom or wired(self.lines, False) != self.lines:
+            self.lines, self.bom = wired(self.lines, False), False
+            _write_lines(self.folder.path / ".stignore", self.lines)
+            self.done.append(f"added {UNIGNORE}")
+
+    def create_shared(self) -> Optional[str]:
+        """The outcome when the shared file cannot be created now, else None."""
+        self.unignore_without_shared()
+        state = (
+            "paused" if self.folder.paused else global_state(self.api, self.folder.id)
+        )
+        if state == "deleted":
+            # Deleted on purpose on another device: not recreated, nothing to report.
+            return " and ".join(self.done)
+        if state != "unknown":
+            return _waiting(state, self.done)
+        (self.folder.path / GLOBAL).write_text(self.rules_text, encoding="utf-8")
+        self.done.append(f"created {GLOBAL}")
+        return None
+
+    def include_shared(self) -> None:
+        if self.bom or wired(self.lines, True) != self.lines:
+            _write_lines(self.folder.path / ".stignore", wired(self.lines, True))
+            self.done.append(_top_change(self.lines, self.bom))
+
+    def rescan(self) -> None:
+        # Let Syncthing load the changed ignores at once instead of at its next scan.
+        # The call returns only when the scan is done, which takes minutes on a large
+        # folder, so do not wait for it.
+        self.api.call(
+            "POST",
+            "db/scan?" + urllib.parse.urlencode({"folder": self.folder.id}),
+            timeout=SCAN_TIMEOUT,
+        )
+
+
 def ensure_folder(api: Api, folder: Folder, rules_text: str) -> str:
     """'' when in place (or left alone on purpose), else what was done or why it waits."""
     path = folder.path
@@ -208,42 +294,16 @@ def ensure_folder(api: Api, folder: Folder, rules_text: str) -> str:
         return "skipped: folder path is missing"
     if not os.access(path, os.W_OK):
         return "skipped: folder is not writable"
-    shared = path / GLOBAL
-    stignore = path / ".stignore"
-    lines, bom = _read_lines(stignore)
-    done = []
-    if not shared.exists():
-        # Without the file there is no include line (it would put the folder into an
-        # error state), but the un-ignore line, so that the file can arrive.
-        if bom or wired(lines, False) != lines:
-            lines, bom = wired(lines, False), False
-            _write_lines(stignore, lines)
-            done.append(f"added {UNIGNORE}")
-        state = "paused" if folder.paused else global_state(api, folder.id)
-        if state == "deleted":
-            # Deleted on purpose on another device: not recreated, nothing to report.
-            return " and ".join(done)
-        if state != "unknown":
-            reason = {
-                "present": f"{GLOBAL} exists on another device and has not arrived yet",
-                "rejected": f"Syncthing rejected the API key; {GLOBAL} not checked",
-            }.get(state, f"no {GLOBAL} yet (Syncthing not reachable or folder paused)")
-            return f"waiting: {reason}" + (f" ({done[0]})" if done else "")
-        shared.write_text(rules_text, encoding="utf-8")
-        done.append(f"created {GLOBAL}")
-    if bom or wired(lines, True) != lines:
-        _write_lines(stignore, wired(lines, True))
-        done.append(_top_change(lines, bom))
-    if done:
-        # Let Syncthing load the changed ignores at once instead of at its next scan.
-        # The call returns only when the scan is done, which takes minutes on a large
-        # folder, so do not wait for it.
-        api.call(
-            "POST",
-            "db/scan?" + urllib.parse.urlencode({"folder": folder.id}),
-            timeout=SCAN_TIMEOUT,
-        )
-    return " and ".join(done)
+    lines, bom = _read_lines(path / ".stignore")
+    wiring = _Wiring(api, folder, rules_text, lines, bom, [])
+    if not (path / GLOBAL).exists():
+        outcome = wiring.create_shared()
+        if outcome is not None:
+            return outcome
+    wiring.include_shared()
+    if wiring.done:
+        wiring.rescan()
+    return " and ".join(wiring.done)
 
 
 def _top_change(lines: list[str], bom: bool) -> str:
@@ -283,6 +343,30 @@ def ensure_defaults(api: Api, rules: list[str]) -> tuple[Optional[bool], int]:
     return (True if status == 200 else None), status
 
 
+def _wire_folder(api: Api, folder: Folder, rules_text: str) -> None:
+    # One broken folder must not keep the others or the defaults from running.
+    try:
+        if folder.path.is_dir() and os.access(folder.path, os.W_OK):
+            for message in clean_conflicts(folder.path):
+                log(f"syncthing: {message}")
+        outcome = ensure_folder(api, folder, rules_text)
+    except (OSError, ValueError) as error:
+        outcome = f"skipped: {error}"
+    if outcome.startswith("skipped"):
+        warn(f"syncthing: {folder.path}: {outcome}")
+    elif outcome:
+        log(f"syncthing: {folder.path}: {outcome}")
+
+
+def _wire_defaults(api: Api, rules_text: str, config: Path) -> None:
+    changed, status = ensure_defaults(api, rule_lines(rules_text))
+    if changed:
+        log("syncthing: default ignore patterns set to the shared rules")
+    elif status in (401, 403):
+        warn(f"syncthing: the API key in {config} was rejected; defaults not checked")
+    # Not running (status 0): silent; the defaults are checked on a later run.
+
+
 class SyncthingIgnoresMixin:
     def run_syncthing_ignores(self) -> None:
         """Wire every local Syncthing folder up to its shared ignore rules."""
@@ -303,23 +387,5 @@ class SyncthingIgnoresMixin:
             warn(f"syncthing: cannot read {config}: {error}")
             return
         for folder in local:
-            # One broken folder must not keep the others or the defaults from running.
-            try:
-                if folder.path.is_dir() and os.access(folder.path, os.W_OK):
-                    for message in clean_conflicts(folder.path):
-                        log(f"syncthing: {message}")
-                outcome = ensure_folder(api, folder, rules_text)
-            except (OSError, ValueError) as error:
-                outcome = f"skipped: {error}"
-            if outcome.startswith("skipped"):
-                warn(f"syncthing: {folder.path}: {outcome}")
-            elif outcome:
-                log(f"syncthing: {folder.path}: {outcome}")
-        changed, status = ensure_defaults(api, rule_lines(rules_text))
-        if changed:
-            log("syncthing: default ignore patterns set to the shared rules")
-        elif status in (401, 403):
-            warn(
-                f"syncthing: the API key in {config} was rejected; defaults not checked"
-            )
-        # Not running (status 0): silent; the defaults are checked on a later run.
+            _wire_folder(api, folder, rules_text)
+        _wire_defaults(api, rules_text, config)

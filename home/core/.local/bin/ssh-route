@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# aihealth: disable=primitive_obsession -- hosts, ports, addresses and route strings are plain strings and numbers
 """ProxyCommand for home hosts: connect over the first route that works.
 
 Usage in a host block (see `machine ssh add`):
@@ -33,12 +34,13 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 AWAY_TTL = 12 * 3600
 PROBE_TIMEOUT = 1.0
 CONNECT_TIMEOUT = 5.0
 HOME, AWAY = "home", "away"
+ROUTE_KEYS = ("lan", "ts", "jump")
 
 
 def cache_path() -> Path:
@@ -68,6 +70,20 @@ def split_address(value: str, default_port: int = 22) -> tuple[str, int]:
 # --- network identity -------------------------------------------------------
 
 
+def is_default_route(fields: list[str]) -> bool:
+    """True for a /proc/net/route line of the default route with a gateway."""
+    if len(fields) <= 2:
+        return False
+    return fields[1] == "00000000" and fields[2] != "00000000"
+
+
+def is_gateway_neighbour(fields: list[str], gateway: str) -> bool:
+    """True for a /proc/net/arp line of `gateway` with a resolved hardware address."""
+    if len(fields) <= 3:
+        return False
+    return fields[0] == gateway and fields[3] != "00:00:00:00:00:00"
+
+
 def default_gateway(proc: Path = Path("/proc/net")) -> str:
     """IPv4 address of the default gateway, or an empty string."""
     try:
@@ -76,7 +92,7 @@ def default_gateway(proc: Path = Path("/proc/net")) -> str:
         return ""
     for line in lines:
         fields = line.split()
-        if len(fields) > 2 and fields[1] == "00000000" and fields[2] != "00000000":
+        if is_default_route(fields):
             raw = bytes.fromhex(fields[2])
             return socket.inet_ntoa(raw[::-1])
     return ""
@@ -93,11 +109,7 @@ def gateway_mac(proc: Path = Path("/proc/net")) -> str:
         return ""
     for line in lines:
         fields = line.split()
-        if (
-            len(fields) > 3
-            and fields[0] == gateway
-            and fields[3] != "00:00:00:00:00:00"
-        ):
+        if is_gateway_neighbour(fields, gateway):
             return fields[3].lower()
     return ""
 
@@ -143,11 +155,24 @@ def learn(cache: dict, mac: str, state: str, now: float) -> None:
     ]
     previous = cache.get(mac, {}).get("state")
     cache[mac] = {"state": state, "seen": now}
-    if state == HOME and previous != HOME and others:
+    if state != HOME or previous == HOME:
+        return
+    if others:
         record_event("home-gateway-learned")
 
 
 # --- host keys ----------------------------------------------------------------
+
+
+def key_pairs(output: str) -> set[str]:
+    """`type key` of every host key line (ssh-keygen -F, ssh-keyscan) in `output`."""
+    keys: set[str] = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if line.startswith("#") or len(fields) < 3:
+            continue
+        keys.add(f"{fields[1]} {fields[2]}")
+    return keys
 
 
 def known_keys(alias: str, files: Optional[list[Path]] = None) -> set[str]:
@@ -162,11 +187,7 @@ def known_keys(alias: str, files: Optional[list[Path]] = None) -> set[str]:
             text=True,
             check=False,
         )
-        for line in result.stdout.splitlines():
-            fields = line.split()
-            if line.startswith("#") or len(fields) < 3:
-                continue
-            keys.add(f"{fields[1]} {fields[2]}")
+        keys |= key_pairs(result.stdout)
     return keys
 
 
@@ -179,13 +200,7 @@ def scanned_keys(host: str, port: int) -> set[str]:
         text=True,
         check=False,
     )
-    keys = set()
-    for line in result.stdout.splitlines():
-        fields = line.split()
-        if line.startswith("#") or len(fields) < 3:
-            continue
-        keys.add(f"{fields[1]} {fields[2]}")
-    return keys
+    return key_pairs(result.stdout)
 
 
 # --- probes -------------------------------------------------------------------
@@ -218,6 +233,11 @@ def tailscale_peer_online(name: str) -> tuple[bool, str]:
         return False, "tailscale status unreadable"
     if status.get("BackendState") != "Running":
         return False, f"tailscale {status.get('BackendState', 'not running').lower()}"
+    return peer_state(status, name)
+
+
+def peer_state(status: dict, name: str) -> tuple[bool, str]:
+    """(usable, reason) for the peer `name` in a running `tailscale status --json`."""
     wanted = name.split(".")[0].lower()
     for peer in (status.get("Peer") or {}).values():
         names = {
@@ -251,6 +271,39 @@ def on_jump_host(jump: str) -> bool:
 # --- relay --------------------------------------------------------------------
 
 
+def pump_stdin(sock: socket.socket, selector: selectors.BaseSelector, stdin) -> int:
+    """Forward one chunk of stdin to `sock`; 1 when stdin is done, else 0."""
+    data = os.read(stdin.fileno(), 65536)
+    if not data:
+        selector.unregister(stdin)
+        try:
+            sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        return 1
+    sock.setblocking(True)
+    sock.sendall(data)
+    sock.setblocking(False)
+    return 0
+
+
+def pump_socket(sock: socket.socket, stdout) -> bool:
+    """Forward one chunk of `sock` to stdout; True when the socket is done."""
+    try:
+        data = sock.recv(65536)
+    except BlockingIOError:
+        return False
+    except OSError:
+        data = b""
+    if not data:
+        return True
+    view = memoryview(data)
+    while view:
+        written = os.write(stdout.fileno(), view)
+        view = view[written:]
+    return False
+
+
 def relay(sock: socket.socket) -> int:
     """Copy stdin -> socket and socket -> stdout until both sides are done."""
     sock.setblocking(False)
@@ -262,31 +315,9 @@ def relay(sock: socket.socket) -> int:
     while open_sides:
         for key, _ in selector.select():
             if key.data == "in":
-                data = os.read(stdin.fileno(), 65536)
-                if not data:
-                    selector.unregister(stdin)
-                    try:
-                        sock.shutdown(socket.SHUT_WR)
-                    except OSError:
-                        pass
-                    open_sides -= 1
-                else:
-                    sock.setblocking(True)
-                    sock.sendall(data)
-                    sock.setblocking(False)
-            else:
-                try:
-                    data = sock.recv(65536)
-                except BlockingIOError:
-                    continue
-                except OSError:
-                    data = b""
-                if not data:
-                    return 0
-                view = memoryview(data)
-                while view:
-                    written = os.write(stdout.fileno(), view)
-                    view = view[written:]
+                open_sides -= pump_stdin(sock, selector, stdin)
+            elif pump_socket(sock, stdout):
+                return 0
     return 0
 
 
@@ -299,16 +330,58 @@ def connect_direct(host: str, port: int) -> int:
 # --- route choice -------------------------------------------------------------
 
 
+def valid_route_arg(key: str, sep: str, value: str) -> bool:
+    """True for a `lan=..`, `ts=..` or `jump=..` argument with a value."""
+    if not (sep and value):
+        return False
+    return key in ROUTE_KEYS
+
+
 def parse_args(argv: list[str]) -> tuple[str, dict[str, str]]:
     if not argv:
         raise SystemExit("usage: ssh-route <host key alias> [lan=..] [ts=..] [jump=..]")
     alias, routes = argv[0], {}
     for arg in argv[1:]:
         key, sep, value = arg.partition("=")
-        if not sep or key not in ("lan", "ts", "jump") or not value:
+        if not valid_route_arg(key, sep, value):
             raise SystemExit(f"ssh-route: unknown argument {arg!r}")
         routes[key] = value
     return alias, routes
+
+
+class Network(NamedTuple):
+    """The cache entry of the current network: gateway address, cache file, content."""
+
+    mac: str
+    path: Path
+    cache: dict
+
+    def remember(self, state: str, now: float) -> None:
+        """Learn the network as `state` and save the cache (only with a gateway)."""
+        if self.mac:
+            learn(self.cache, self.mac, state, now)
+            save_cache(self.path, self.cache)
+
+
+def away_is_fresh(entry: Optional[dict], now: float) -> bool:
+    """True when the network was marked away less than AWAY_TTL ago."""
+    if not entry or entry.get("state") != AWAY:
+        return False
+    return now - float(entry.get("seen", 0)) < AWAY_TTL
+
+
+def probe_unknown_network(
+    alias: str, address: tuple[str, int], network: Network, now: float
+) -> tuple[bool, str]:
+    """(use lan, reason) from comparing the host key at the LAN address."""
+    known = known_keys(alias)
+    if not known:
+        return False, f"no known host key for {alias}"
+    if not scanned_keys(*address) & known:
+        network.remember(AWAY, now)
+        return False, "not on the home network"
+    network.remember(HOME, now)
+    return True, ""
 
 
 def lan_decision(alias: str, lan: str, now: Optional[float] = None) -> tuple[bool, str]:
@@ -317,70 +390,70 @@ def lan_decision(alias: str, lan: str, now: Optional[float] = None) -> tuple[boo
     host, port = split_address(lan)
     mac = gateway_mac()
     path = cache_path()
-    cache = load_cache(path)
-    entry = cache.get(mac) if mac else None
+    network = Network(mac, path, load_cache(path))
+    entry = network.cache.get(mac) if mac else None
     if entry and entry.get("state") == HOME:
         entry["seen"] = now
-        save_cache(path, cache)
+        save_cache(path, network.cache)
         if reachable(host, port):
             return True, ""
         return False, f"{host}:{port} not reachable on the home network"
-    if (
-        entry
-        and entry.get("state") == AWAY
-        and now - float(entry.get("seen", 0)) < AWAY_TTL
-    ):
+    if away_is_fresh(entry, now):
         return False, "not on the home network"
-    known = known_keys(alias)
-    if not known:
-        return False, f"no known host key for {alias}"
-    if not scanned_keys(host, port) & known:
-        if mac:
-            learn(cache, mac, AWAY, now)
-            save_cache(path, cache)
-        return False, "not on the home network"
-    if mac:
-        learn(cache, mac, HOME, now)
-        save_cache(path, cache)
-    return True, ""
+    return probe_unknown_network(alias, (host, port), network, now)
+
+
+def try_lan(alias: str, lan: str) -> tuple[Optional[int], str]:
+    """(exit code, reason): the code when the connection was made, else None."""
+    use, reason = lan_decision(alias, lan)
+    if use:
+        try:
+            return connect_direct(*split_address(lan)), ""
+        except OSError as exc:
+            reason = f"connect failed: {exc}"
+    return None, f"lan: {reason}"
+
+
+def try_ts(alias: str, ts: str) -> tuple[Optional[int], str]:
+    """(exit code, reason) for the Tailscale route."""
+    host, port = split_address(ts)
+    usable, reason = tailscale_peer_online(host)
+    if usable and not reachable(host, port, timeout=2 * PROBE_TIMEOUT):
+        usable, reason = False, "no answer from the peer"
+    if usable:
+        try:
+            return connect_direct(host, port), ""
+        except OSError as exc:
+            reason = f"connect failed: {exc}"
+    return None, f"ts: {reason}"
+
+
+def try_jump(alias: str, route: str) -> tuple[Optional[int], str]:
+    """(exit code, reason) for the jump route."""
+    jump, port = split_address(route)
+    if on_jump_host(jump):
+        try:
+            return connect_direct("localhost", port), ""
+        except OSError as exc:
+            return None, f"jump: local tunnel port {port}: {exc}"
+    sys.stdout.flush()
+    try:
+        os.execvp("ssh", ["ssh", "-W", f"localhost:{port}", jump])
+        return 0, ""  # only reached when execvp is replaced in tests
+    except OSError as exc:
+        return None, f"jump: {exc}"
 
 
 def main(argv: list[str]) -> int:
     alias, routes = parse_args(argv)
     reasons: list[str] = []
-    if "lan" in routes:
-        use, reason = lan_decision(alias, routes["lan"])
-        if use:
-            try:
-                return connect_direct(*split_address(routes["lan"]))
-            except OSError as exc:
-                reason = f"connect failed: {exc}"
-        reasons.append(f"lan: {reason}")
-    if "ts" in routes:
-        host, port = split_address(routes["ts"])
-        usable, reason = tailscale_peer_online(host)
-        if usable and not reachable(host, port, timeout=2 * PROBE_TIMEOUT):
-            usable, reason = False, "no answer from the peer"
-        if usable:
-            try:
-                return connect_direct(host, port)
-            except OSError as exc:
-                reason = f"connect failed: {exc}"
-        reasons.append(f"ts: {reason}")
-    if "jump" in routes:
-        jump, port = split_address(routes["jump"])
-        if on_jump_host(jump):
-            try:
-                return connect_direct("localhost", port)
-            except OSError as exc:
-                reasons.append(f"jump: local tunnel port {port}: {exc}")
-        else:
-            sys.stdout.flush()
-            try:
-                os.execvp("ssh", ["ssh", "-W", f"localhost:{port}", jump])
-                return 0  # only reached when execvp is replaced in tests
-            except OSError as exc:
-                reasons.append(f"jump: {exc}")
+    for key, attempt in (("lan", try_lan), ("ts", try_ts), ("jump", try_jump)):
+        if key not in routes:
+            continue
+        code, reason = attempt(alias, routes[key])
+        if code is not None:
+            return code
+        reasons.append(reason)
     print(
         f"ssh-route: no route to {alias}: " + ("; ".join(reasons) or "no routes given"),
         file=sys.stderr,

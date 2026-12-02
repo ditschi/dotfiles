@@ -9,11 +9,11 @@ import json
 import re
 import shlex
 import stat
-import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import system
+from .bw_push import BwPushMixin
 from .env_decisions import (
     DISCARD,
     NOTHING_TO_PUSH,
@@ -84,7 +84,7 @@ def _sets_bw_session(body: str) -> bool:
     )
 
 
-class EnvPullMixin(EnvDecisionsMixin):
+class EnvPullMixin(EnvDecisionsMixin, BwPushMixin):
     def display(self, path: Path) -> str:
         if not path.is_relative_to(self.home):
             return str(path)
@@ -376,31 +376,7 @@ class EnvPullMixin(EnvDecisionsMixin):
             log(f"fixed permissions of {self.display(path)} ({mode:o} -> 600)")
 
     def _add_to_bitwarden(self, item_name: str, lines: List[str]) -> bool:
-        if system.run(["bw", "sync"], capture=True, check=False).returncode != 0:
-            return False
-        block = "\n".join(
-            [
-                f"# added from {system.hostname_short()} on {time.strftime('%Y-%m-%d')}",
-                *lines,
-            ]
-        )
-        found = self.bw_items_named(item_name)
-        if found is None or len(found) > 1:
-            return False
-        item = found[0] if found else None
-        if item is None:
-            created = self.bw_create_item(
-                {
-                    "type": 2,
-                    "name": item_name,
-                    "notes": block,
-                    "secureNote": {"type": 0},
-                }
-            )
-            return created is not None
-        notes = (item.get("notes") or "").rstrip("\n")
-        item["notes"] = f"{notes}\n\n{block}" if notes else block
-        return self.bw_edit_item(item)
+        return self._append_notes_block(item_name, lines)
 
     def _held_edits(
         self, names: List[str], generated: Dict[Path, str], ask: bool, discard

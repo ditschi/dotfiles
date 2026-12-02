@@ -340,9 +340,11 @@ def overrides(tmp_path):
 def test_new_text_moves_only_when_selected(overrides):
     lo, shared, local, backup = overrides
     shared.write_text("echo base\n" + BLOCK)
-    assert lo.relocate_text(shared, local, backup).moved == []
+    assert lo.relocate_text(lo.OverrideFiles(shared, local, backup)).moved == []
     assert shared.read_text().endswith(BLOCK) and not local.exists()
-    report = lo.relocate_text(shared, local, backup, select=lambda chunks: chunks)
+    report = lo.relocate_text(
+        lo.OverrideFiles(shared, local, backup), select=lambda chunks: chunks
+    )
     assert len(report.moved) == 1
     assert shared.read_text() == "echo base\n"
     assert BLOCK in local.read_text() and "machine-local begin:" in local.read_text()
@@ -378,18 +380,22 @@ def test_bashrc_override_selection_shows_full_colored_diff(
 def test_known_text_is_removed_silently_and_conflict_is_kept(overrides):
     lo, shared, local, backup = overrides
     shared.write_text("echo base\n" + BLOCK)
-    lo.relocate_text(shared, local, backup, select=lambda chunks: chunks)
+    lo.relocate_text(
+        lo.OverrideFiles(shared, local, backup), select=lambda chunks: chunks
+    )
     shared.write_text("echo base\n" + BLOCK)
     assert lo.text_pending(shared, local)
-    report = lo.relocate_text(shared, local, backup)
+    report = lo.relocate_text(lo.OverrideFiles(shared, local, backup))
     assert report.removed and shared.read_text() == "echo base\n"
 
     changed = BLOCK.replace("X=1", "X=2")
     shared.write_text("echo base\n" + changed)
-    report = lo.relocate_text(shared, local, backup)
+    report = lo.relocate_text(lo.OverrideFiles(shared, local, backup))
     assert report.conflicts and changed in shared.read_text()
     assert "X=1" in local.read_text()
-    lo.relocate_text(shared, local, backup, resolve=lambda *a: "shared")
+    lo.relocate_text(
+        lo.OverrideFiles(shared, local, backup), resolve=lambda *a: "shared"
+    )
     assert "X=2" in local.read_text() and shared.read_text() == "echo base\n"
 
 

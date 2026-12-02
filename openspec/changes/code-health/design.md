@@ -58,6 +58,8 @@ For the own checker the owner had first chosen 50 % for primitive obsession; the
 
 **Refactoring scope.** All 61 files with ai-health findings after the first two pull requests are refactored toward 10, in pull requests of about ten files ordered by change frequency; each gets an independent review and is merged once CI is green (owner decision, 2026-11-27). After three such batches the owner chose one pull request for all remaining files (owner decision, 2026-12-02).
 
+**Click entry points.** `machine setup` and `machine update` keep one parameter per click option, as click passes them; `machine_cli/machine` suppresses `excess_arguments` file-wide with that reason instead of collecting the options in a dataclass that is converted back to the same namespace (owner decision, 2026-12-02).
+
 **Refactorings.** Behaviour-preserving, in small steps with the tests of the touched code green before and after, one file or one topic per commit, ordered by change frequency. The first four (updates, commands, shell scripts, Ansible task files) started against the own checker and fix findings ai-health reports as well; further refactorings toward 10 start after the owner approved the ai-health hotspots.
 
 ## Risks / Trade-offs

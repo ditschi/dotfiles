@@ -192,7 +192,7 @@ jobs:
           pytest tests/integration -q -m apt_gnome
 
   unit-arm:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -103,17 +103,22 @@ def test_non_interactive_ready_records_notice(tmp_path, monkeypatch, fake_bw):
     assert machine.bitwarden_notice_path.exists()
 
 
-def test_interactive_ready_renews_without_question(tmp_path, monkeypatch, fake_bw):
-    cli, machine, home, store, _log = bw_machine(tmp_path, monkeypatch, fake_bw)
-    logged_in(store)
+def _renewal_without_questions(cli, machine, monkeypatch, states):
+    """A terminal where no question is allowed; the session is valid after `states`."""
     monkeypatch.setattr(cli.system, "is_tty", lambda: True)
     monkeypatch.setattr(
         cli.system,
         "prompt_yes_no",
         lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("asked")),
     )
-    states = iter([False, False])
-    monkeypatch.setattr(machine, "bitwarden_session_valid", lambda: next(states, True))
+    pending = iter(states)
+    monkeypatch.setattr(machine, "bitwarden_session_valid", lambda: next(pending, True))
+
+
+def test_interactive_ready_renews_without_question(tmp_path, monkeypatch, fake_bw):
+    cli, machine, home, store, _log = bw_machine(tmp_path, monkeypatch, fake_bw)
+    logged_in(store)
+    _renewal_without_questions(cli, machine, monkeypatch, [False, False])
     machine.record_bitwarden_notice()
     assert machine.bitwarden_session_ready() is True
     assert "BW_SESSION=fake-session" in (home / ".env.local").read_text()
@@ -123,15 +128,8 @@ def test_interactive_ready_renews_without_question(tmp_path, monkeypatch, fake_b
 def test_interactive_logged_out_logs_in_at_once(tmp_path, monkeypatch, fake_bw):
     cli, machine, _home, store, log = bw_machine(tmp_path, monkeypatch, fake_bw)
     expire(store)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(
-        cli.system,
-        "prompt_yes_no",
-        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("asked")),
-    )
+    _renewal_without_questions(cli, machine, monkeypatch, [False, False])
     monkeypatch.setattr("builtins.input", lambda *_a: "")
-    states = iter([False, False])
-    monkeypatch.setattr(machine, "bitwarden_session_valid", lambda: next(states, True))
     monkeypatch.delenv("BW_SESSION", raising=False)
     assert machine.unlock_bitwarden(expected=True) is True
     assert "login" in log.read_text().split()
@@ -144,14 +142,7 @@ def test_require_bitwarden_renews_instead_of_setup_question(
 ):
     cli, machine, home, store, _log = bw_machine(tmp_path, monkeypatch, fake_bw)
     logged_in(store)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
-    monkeypatch.setattr(
-        cli.system,
-        "prompt_yes_no",
-        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("asked")),
-    )
-    states = iter([False])
-    monkeypatch.setattr(machine, "bitwarden_session_valid", lambda: next(states, True))
+    _renewal_without_questions(cli, machine, monkeypatch, [False])
     assert machine.require_bitwarden() is True
     assert "BW_SESSION=fake-session" in (home / ".env.local").read_text()
 

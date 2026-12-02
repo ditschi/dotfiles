@@ -11,6 +11,7 @@ from update_helpers import (
     git_out,
     load_cli,
     machine_system,
+    make_overlapping_change,
     make_conflict,
     push_change,
     run_update,
@@ -82,10 +83,7 @@ def test_update_conflict_stash_choice_updates_and_lists_the_entry(
 
 def test_update_keeps_cleanly_merging_overlap(update_env):
     machine, repo, other, _home, _calls = update_env
-    push_change(other, "home/dot_lines", "a\nb\nc\nd\ne\n")
-    git_out("pull", "-q", "--ff-only", cwd=repo)
-    push_change(other, "home/dot_lines", "A\nb\nc\nd\ne\n")
-    (repo / "home/dot_lines").write_text("a\nb\nc\nd\nE\n")
+    make_overlapping_change(repo, other)
 
     plan = machine.update_plan(fetch=True)
     assert plan["merged"] == ["home/dot_lines"] and plan["blockers"] == []

@@ -13,6 +13,7 @@ from update_helpers import (
     commit_local,
     git_out,
     machine_system,
+    make_overlapping_change,
     push_change,
     run_auto_update,
     run_update,
@@ -263,10 +264,7 @@ def test_auto_update_keeps_unrelated_local_changes(update_env):
 
 def test_auto_update_merges_cleanly_overlapping_local_change(update_env):
     machine, repo, other, _home, _calls = update_env
-    push_change(other, "home/dot_lines", "a\nb\nc\nd\ne\n")
-    git_out("pull", "-q", "--ff-only", cwd=repo)
-    push_change(other, "home/dot_lines", "A\nb\nc\nd\ne\n")
-    (repo / "home/dot_lines").write_text("a\nb\nc\nd\nE\n")
+    make_overlapping_change(repo, other)
 
     assert run_auto_update(machine) == 0
     assert (repo / "home/dot_lines").read_text() == "A\nb\nc\nd\nE\n"

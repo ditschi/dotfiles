@@ -11,6 +11,8 @@ Standard library only: it also runs straight from a checkout, before the
     python3 machine_cli/testenv.py [-- COMMAND...]
 """
 
+# aihealth: disable=primitive_obsession -- docker arguments, ids and shell values are plain strings and lists
+
 from __future__ import annotations
 
 import argparse

@@ -11,6 +11,7 @@ import pytest
 
 from env_helpers import (
     answer_yes_no,
+    assert_skip_preselected,
     login_item,
     answer_env_prompts,
     bw_item,
@@ -207,9 +208,7 @@ def test_env_pull_asks_for_edits_with_skip_preselected(tmp_path, monkeypatch, fa
     asked = answer_env_prompts(monkeypatch, machine, "skip")
 
     assert machine.cmd_env_pull() == 0
-    [(choices, default)] = asked
-    assert [c.split(" ")[0] for c in choices] == ["push", "discard", "skip"]
-    assert default.startswith("skip")
+    assert_skip_preselected(asked)
     assert (home / ".env").read_text() == edited
 
 

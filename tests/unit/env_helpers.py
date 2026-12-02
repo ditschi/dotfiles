@@ -85,6 +85,13 @@ def answer_env_prompts(monkeypatch, machine, *answers: str) -> list:
     return asked
 
 
+def assert_skip_preselected(asked: list) -> None:
+    """The one edits prompt offers push, discard, skip, and skip is the default."""
+    [(choices, default)] = asked
+    assert [c.split(" ")[0] for c in choices] == ["push", "discard", "skip"]
+    assert default.startswith("skip")
+
+
 def edit_env_file(home: Path, old: str, new: str, name: str = ".env") -> None:
     path = home / name
     path.write_text(path.read_text().replace(old, new))

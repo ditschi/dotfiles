@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import configparser
-import importlib.machinery
-import importlib.util
 
 import pytest
 
+from machine_loader import load_script
 from package_sets import REPO
 
 GROUP = REPO / "home/ssh-tunnel"
@@ -33,11 +32,7 @@ Host nas
 
 
 def load():
-    loader = importlib.machinery.SourceFileLoader("ssh_tunnel", str(SCRIPT))
-    spec = importlib.util.spec_from_loader("ssh_tunnel", loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    return load_script("ssh_tunnel", SCRIPT)
 
 
 @pytest.fixture

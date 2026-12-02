@@ -37,3 +37,12 @@ def fake_checkout(path: Path) -> Path:
     (path / "machine_cli").mkdir()
     (path / "machine_cli/machine").write_text("#!/bin/sh\n")
     return path
+
+
+def load_script(name: str, path: Path) -> ModuleType:
+    """Import a Python script without extension as module `name` (not put in sys.modules)."""
+    loader = SourceFileLoader(name, str(path))
+    spec = spec_from_loader(name, loader)
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module

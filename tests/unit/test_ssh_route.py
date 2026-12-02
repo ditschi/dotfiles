@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
+from machine_loader import load_script
 from package_sets import REPO
 
 SCRIPT = REPO / "home/core/.local/bin/ssh-route"
@@ -17,11 +16,7 @@ KEY = "ssh-ed25519 AAAAhome"
 
 
 def load():
-    loader = importlib.machinery.SourceFileLoader("ssh_route", str(SCRIPT))
-    spec = importlib.util.spec_from_loader("ssh_route", loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    return load_script("ssh_route", SCRIPT)
 
 
 @pytest.fixture

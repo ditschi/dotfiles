@@ -1,7 +1,7 @@
 # Spike image for benchmarking shell setups.
 # Build: docker build -t shell-spike:local spike/
 # Ubuntu 24.04 because zsh-bench hangs with the `script` of util-linux 2.41 (Ubuntu 26.04).
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update \

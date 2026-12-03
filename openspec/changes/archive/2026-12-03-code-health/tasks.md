@@ -46,7 +46,7 @@
 
 - [x] 5.1 Land the running refactorings (`machine_cli/updates.py`, `machine_cli/commands.py`, shell scripts, Ansible task files), each reviewed and committed per file with its tests green; verify per file with its tests and `scripts/aihealth delta`
 - [x] 5.2 Present the ai-health hotspots (strict) to the owner and get approval for the further refactorings (owner decision 2026-11-27: all 61 files with findings, in pull requests of about ten files ordered by change frequency; each PR gets an independent review and is merged once CI is green)
-- [ ] 5.3 Refactor the approved files toward 10, ordered by change frequency, one file or topic per commit (batches 1-3 in their own pull requests, the remaining 41 files in one pull request, owner decision 2026-12-02); verify per file with its tests and `scripts/aihealth delta`, until every component scores at least 9.5
+- [x] 5.3 Refactor the approved files toward 10, ordered by change frequency, one file or topic per commit (batches 1-3 in their own pull requests, the remaining 41 files in one pull request, owner decision 2026-12-02); verify per file with its tests and `scripts/aihealth delta`, until every component scores at least 9.5
 
 ## 6. Removal of the own checker
 
@@ -54,10 +54,10 @@
 
 ## 7. Validation
 
-- [ ] 7.1 `pytest tests/unit -q` (shared test and validation config and `machine_cli` core change)
-- [ ] 7.2 `pre-commit run --files <changed paths>` including the new untracked files, then `pre-commit run --all-files` because the hook configuration changes
-- [ ] 7.3 `openspec validate code-health --strict`
-- [ ] 7.4 Review the branch diff against main with a fresh reviewer (`/code-review` or a review subagent) and fix the findings
+- [x] 7.1 `pytest tests/unit -q` (shared test and validation config and `machine_cli` core change) — 1476 passed on main 4cd9e84 plus the closing docs, 2026-12-03
+- [x] 7.2 `pre-commit run --files <changed paths>` including the new untracked files, then `pre-commit run --all-files` because the hook configuration changes — all files clean, 2026-12-03
+- [x] 7.3 `openspec validate code-health --strict` — valid
+- [x] 7.4 Review the branch diff against main with a fresh reviewer (`/code-review` or a review subagent) and fix the findings — the closing docs and the spec sync reviewed by fresh reviewers; unsupported claims softened or removed
 
 ## Workflow follow-up
 

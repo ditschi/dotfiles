@@ -7,6 +7,7 @@
 #     "pyyaml>=6.0",
 # ]
 # ///
+# aihealth: disable=excess_arguments -- click hands every command option to the command as its own parameter
 """Unified machine CLI: orchestrate mise dotfiles + ansible; host answers; Bitwarden UX."""
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from machine_cli.core import (  # noqa: E402,F401
     die,
     _IndentDumper,
     parse_profile_file,
+    HostConfig,
     format_profile_yaml,
     profile_fingerprint,
     write_private,

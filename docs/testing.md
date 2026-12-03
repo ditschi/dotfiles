@@ -29,6 +29,9 @@ CI (`.github/workflows/verify.yml`):
 - Clean install from `tests/hosts/ci-container.yml`
 - APT + Ansible from `tests/hosts/ci-rpi-zero.yml` and `ci-home-laptop.yml` (CI host configs, read through `MACHINE_HOSTS_DIR=tests/hosts`)
 - **ansible-lint + host YAML validation** only when `ansible/**`, `machine/hosts/**` or `tests/hosts/**` (or similar) changed
+- **mise-tools**: installs every locked tool of every group from `mise.lock` (amd64 + arm), only when `home/*/.config/mise/**`, `scripts/mise-ci-config`, `bootstrap` (its `MISE_VERSION`) or `verify.yml` changed
+
+Weekly lock refresh (`.github/workflows/mise-lock.yml`): see [tools.md](tools.md#mise-tools); its pull requests run `verify.yml`.
 
 **Deliberately not in CI:** real Pi hardware, Kerberos against the work KDC, Cosmic session, real `bw login`/2FA, real Influx.
 

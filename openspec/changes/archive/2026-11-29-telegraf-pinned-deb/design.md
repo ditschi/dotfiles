@@ -65,7 +65,8 @@ Two hosts have the InfluxData source. They are cleaned up once per the Migration
 
 ## Assumptions
 
-- The download, verification and install happen only when `dpkg-query -W -f='${Version}' telegraf` differs from `<version>-1`. This keeps a second apply at `changed=0` and avoids an 80–90 MB download on every run.
+- The download, verification and install happen only when `dpkg-query -W -f='${db:Status-Status}|${Version}' telegraf` differs from `installed|<version>-1`. The status catches a removed package whose config files keep its version, and it reads `installed` for a held package too. This keeps a second apply at `changed=0` and avoids an 80–90 MB download on every run.
+- The download uses a 120 s read timeout and up to 3 attempts. `get_url`'s default 10 s timed out on the 80–90 MB package in a local integration run, and released files never change, so a retry cannot mix versions.
 - The architecture comes from `dpkg --print-architecture` (`amd64`, `arm64`, `armhf`), which matches InfluxData's file names and the architecture the source used to select. A host with another architecture fails with a clear message.
 - The package is downloaded to a temporary directory with `get_url` and removed after the install. It is installed with `apt: deb:`, which resolves dependencies and allows the upgrade to a raised pin.
 - `gpgv` is an apt dependency and installed on Ubuntu 24.04 and 26.04 (checked in the `ubuntu` images). It does not read armored keyrings, and `gnupg` is missing on Pi Zero hosts and containers, so the role ships the binary form `files/influxdata-archive.gpg` next to the reviewable `.asc`. A unit test checks that it is the `gpg --dearmor` output of the `.asc`.

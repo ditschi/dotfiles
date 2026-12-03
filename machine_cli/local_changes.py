@@ -19,19 +19,31 @@ def classify_paths(changes: Iterable[tuple[str, str]]) -> list[str]:
     """
     steps: set[str] = set()
     for status, path in changes:
-        if path == "mise.toml":
-            steps.add("dotfiles")
-        elif TOOL_PATH.match(path):
-            steps.add("tools")
-        elif path.startswith("home/"):
-            parts = path.removeprefix("home/").split("/", 1)
-            name = parts[1] if len(parts) == 2 else parts[0]
-            if status != "M":
-                steps.add("dotfiles")
-            if not name.startswith(".local/"):
-                steps.add("shell")
-        elif path.startswith("ansible/"):
-            steps.add("system")
-        elif path.startswith("machine/hosts/"):
-            steps.add("host-config")
+        steps.update(_steps_for(status, path))
     return sorted(steps)
+
+
+def _home_steps(status: str, path: str) -> list[str]:
+    parts = path.removeprefix("home/").split("/", 1)
+    name = parts[1] if len(parts) == 2 else parts[0]
+    steps = []
+    if status != "M":
+        steps.append("dotfiles")
+    if not name.startswith(".local/"):
+        steps.append("shell")
+    return steps
+
+
+def _steps_for(status: str, path: str) -> list[str]:
+    """Steps one changed path needs."""
+    if path == "mise.toml":
+        return ["dotfiles"]
+    if TOOL_PATH.match(path):
+        return ["tools"]
+    if path.startswith("home/"):
+        return _home_steps(status, path)
+    if path.startswith("ansible/"):
+        return ["system"]
+    if path.startswith("machine/hosts/"):
+        return ["host-config"]
+    return []

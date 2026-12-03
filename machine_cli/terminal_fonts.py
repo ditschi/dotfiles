@@ -81,12 +81,13 @@ def set_ddterm_font(home: Path, family: str = FONT_FAMILY) -> bool:
     if got.returncode != 0:
         log("could not read the Ddterm font; not set")
         return False
-    wanted = ddterm_font(got.stdout or "", family)
+    current = got.stdout or ""
+    wanted = ddterm_font(current, family)
     system_font = system.run(
         [*base, "get", DDTERM_SCHEMA, "use-system-font"], check=False, capture=True
     )
     changed = False
-    if (got.stdout or "").strip().strip("'") != wanted:
+    if current.strip().strip("'") != wanted:
         system.run(
             [*base, "set", DDTERM_SCHEMA, "custom-font", wanted],
             check=False,

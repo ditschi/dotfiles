@@ -138,16 +138,31 @@ When the feature `cosmic` is removed from a host, Ansible SHALL leave the PPA so
 - **WHEN** `cosmic` is removed from a host's features and `machine apply` runs
 - **THEN** the PPA source and the COSMIC packages are still present
 
-### Requirement: Telegraf installed from the InfluxData source
-With the feature `monitoring`, Ansible SHALL add the InfluxData apt source with its signing key and install `telegraf` from it on Debian-family hosts. A failed install SHALL fail the run instead of being skipped silently.
+### Requirement: Telegraf installed from a pinned release package
+With the feature `monitoring`, Ansible SHALL install on Debian-family hosts the InfluxData release package of `telegraf` at the version pinned in the repository, for the host's architecture. It SHALL NOT add an InfluxData apt source. A failed install SHALL fail the run instead of being skipped silently.
 
 #### Scenario: Ubuntu host with monitoring
 - **WHEN** `machine apply` runs on an Ubuntu host with `monitoring` and `telegraf` is not installed
-- **THEN** the InfluxData source is added and `telegraf` is installed from it
+- **THEN** `telegraf` is installed at the pinned version and no InfluxData apt source is configured
+
+#### Scenario: Pinned version raised
+- **WHEN** the pinned version in the repository is raised and `machine apply` runs on a host with an older `telegraf`
+- **THEN** `telegraf` is upgraded to the new pinned version
+
+#### Scenario: Already at the pinned version
+- **WHEN** `machine apply` runs on a host whose `telegraf` has the pinned version
+- **THEN** nothing is downloaded and the install reports no change
 
 #### Scenario: Install fails
-- **WHEN** the InfluxData source cannot be reached and `telegraf` is not installed
+- **WHEN** the release package cannot be downloaded and `telegraf` is not at the pinned version
 - **THEN** the Ansible run fails and names the Telegraf install
+
+### Requirement: Telegraf package signature is verified
+Before installing the release package, Ansible SHALL verify its detached InfluxData signature against the signing key pinned in the repository. A package whose signature is missing or does not verify SHALL NOT be installed, and the run SHALL fail.
+
+#### Scenario: Signature does not verify
+- **WHEN** the downloaded package or its signature does not match the pinned key
+- **THEN** `telegraf` is not installed or changed and the Ansible run fails
 
 ### Requirement: Local Telegraf fragments are the default config
 Telegraf SHALL use the local fragments resolved from hardware, device and features as its inputs. When `INFLUX_TELEGRAF_CONFIG_BASE` is set, the service SHALL load the remote configs of those names from that base instead of the local fragments, with the Influx token in its environment. The environment file holding the token SHALL be readable by root only.

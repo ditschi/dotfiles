@@ -1,10 +1,12 @@
 """Which changed files apply to this host's Ansible run (decided without root)."""
 
+# aihealth: disable=primitive_obsession -- repository paths, feature names and conditions are plain strings and dicts
+
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Iterator, Sequence
 
 import yaml
 
@@ -16,6 +18,15 @@ FEATURE_TABLE_PATH = "ansible/group_vars/all/features.yml"
 CLI_ONLY_FEATURE_KEYS = ("help", "groups")
 
 
+def _drop_cli_only_keys(table: object) -> None:
+    """Remove the keys only the CLI reads from every row of the feature table."""
+    if not isinstance(table, dict):
+        return
+    for row in (r for r in table.values() if isinstance(r, dict)):
+        for key in CLI_ONLY_FEATURE_KEYS:
+            row.pop(key, None)
+
+
 def ansible_view_of_feature_table(text: str) -> object:
     """The feature table as Ansible sees it: without the keys only the CLI reads.
 
@@ -24,12 +35,7 @@ def ansible_view_of_feature_table(text: str) -> object:
         data = yaml.safe_load(text)
     except yaml.YAMLError:
         return text
-    table = data.get("feature_table") if isinstance(data, dict) else None
-    if isinstance(table, dict):
-        for row in table.values():
-            if isinstance(row, dict):
-                for key in CLI_ONLY_FEATURE_KEYS:
-                    row.pop(key, None)
+    _drop_cli_only_keys(data.get("feature_table") if isinstance(data, dict) else None)
     return data
 
 
@@ -44,28 +50,65 @@ def _condition_holds(condition: object, features: Sequence[str]) -> bool:
     return True
 
 
+def _playbook_plays(playbook: Path) -> object:
+    """The parsed plays of a playbook; nothing for an unreadable one."""
+    try:
+        return yaml.safe_load(playbook.read_text(encoding="utf-8")) or []
+    except (OSError, yaml.YAMLError):
+        return []
+
+
+def _role_entries(plays: object) -> Iterator[object]:
+    """Every entry of every play's `roles` list."""
+    for play in plays if isinstance(plays, list) else []:
+        roles = play.get("roles", []) if isinstance(play, dict) else []
+        yield from roles or []
+
+
+def _role_use(entry: object) -> tuple[str, list[object]] | None:
+    """(role name, its `when` conditions) of one `roles` entry, None if it names no role."""
+    if isinstance(entry, str):
+        return entry, []
+    if not isinstance(entry, dict):
+        return None
+    name = entry.get("role") or entry.get("name")
+    when = entry.get("when", [])
+    conditions = when if isinstance(when, list) else [when]
+    return (str(name), conditions) if name else None
+
+
 def role_conditions(ansible_dir: Path) -> dict[str, list[list[object]]]:
     """role name -> one list of `when` conditions per place the role is used."""
     uses: dict[str, list[list[object]]] = {}
     for playbook in sorted(ansible_dir.glob("*.yml")):
         if playbook.name.startswith("dump_"):
             continue
-        try:
-            plays = yaml.safe_load(playbook.read_text(encoding="utf-8")) or []
-        except (OSError, yaml.YAMLError):
-            continue
-        for play in plays if isinstance(plays, list) else []:
-            roles = play.get("roles", []) if isinstance(play, dict) else []
-            for entry in roles or []:
-                if isinstance(entry, str):
-                    uses.setdefault(entry, []).append([])
-                elif isinstance(entry, dict):
-                    name = entry.get("role") or entry.get("name")
-                    when = entry.get("when", [])
-                    conditions = when if isinstance(when, list) else [when]
-                    if name:
-                        uses.setdefault(str(name), []).append(conditions)
+        for entry in _role_entries(_playbook_plays(playbook)):
+            if (use := _role_use(entry)) is not None:
+                uses.setdefault(use[0], []).append(use[1])
     return uses
+
+
+def _is_not_run_by_ansible(rel: str) -> bool:
+    """Inventory, documentation and dump helpers never change a run."""
+    if rel.startswith("inventory/"):
+        return True
+    name = rel.rsplit("/", 1)[-1]
+    return name.endswith(".md") or name.startswith("dump_")
+
+
+def _role_applies(
+    rel: str, uses: dict[str, list[list[object]]], features: Sequence[str]
+) -> bool:
+    """Whether the role the file `rel` (under roles/) belongs to is used with true conditions."""
+    parts = rel.split("/")
+    role = parts[1] if len(parts) > 2 else ""
+    places = uses.get(role)
+    if not places:
+        return True  # a role no playbook names cannot be evaluated: count it
+    return any(
+        all(_condition_holds(c, features) for c in conditions) for conditions in places
+    )
 
 
 def is_relevant_path(
@@ -80,19 +123,10 @@ def is_relevant_path(
     if not path.startswith("ansible/"):
         return False
     rel = path.removeprefix("ansible/")
-    name = rel.rsplit("/", 1)[-1]
-    if rel.startswith("inventory/") or name.endswith(".md") or name.startswith("dump_"):
+    if _is_not_run_by_ansible(rel):
         return False
     if rel.startswith("roles/"):
-        parts = rel.split("/")
-        role = parts[1] if len(parts) > 2 else ""
-        places = uses.get(role)
-        if not places:
-            return True  # a role no playbook names cannot be evaluated: count it
-        return any(
-            all(_condition_holds(c, features) for c in conditions)
-            for conditions in places
-        )
+        return _role_applies(rel, uses, features)
     return True  # playbooks, tasks/, group_vars/, requirements, cfg
 
 

@@ -3,6 +3,7 @@
 # aihealth: disable=primitive_obsession -- log messages and host config fields are plain strings by nature
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -143,27 +144,32 @@ def _strings(value: object) -> List[str]:
     return [str(x) for x in (value or [])]
 
 
-def format_profile_yaml(
-    context: str,
-    device: str,
-    features: Sequence[str],
-    ssh_allow_from: Optional[Sequence[str]] = None,
-    ansible: bool = True,
-    disk_space: Optional[Sequence[object]] = None,
-    homelab: Optional[Mapping[str, object]] = None,
-) -> str:
+@dataclasses.dataclass(frozen=True)
+class HostConfig:
+    """The values of a host config file, as `format_profile_yaml` writes them."""
+
+    context: str
+    device: str
+    features: Sequence[str]
+    ssh_allow_from: Optional[Sequence[str]] = None
+    ansible: bool = True
+    disk_space: Optional[Sequence[object]] = None
+    homelab: Optional[Mapping[str, object]] = None
+
+
+def format_profile_yaml(config: HostConfig) -> str:
     data: Dict[str, object] = {}
-    if context:
-        data["context"] = context
-    data["device"] = device
-    if not ansible:
+    if config.context:
+        data["context"] = config.context
+    data["device"] = config.device
+    if not config.ansible:
         data["ansible"] = False
-    data["features"] = list(features) or ["zsh-full"]
-    data["ssh_allow_from"] = list(ssh_allow_from or [])
-    if disk_space:
-        data["disk_space"] = list(disk_space)
-    if homelab:
-        data["homelab"] = dict(homelab)
+    data["features"] = list(config.features) or ["zsh-full"]
+    data["ssh_allow_from"] = list(config.ssh_allow_from or [])
+    if config.disk_space:
+        data["disk_space"] = list(config.disk_space)
+    if config.homelab:
+        data["homelab"] = dict(config.homelab)
     return "---\n" + yaml.dump(
         data, Dumper=_IndentDumper, sort_keys=False, default_flow_style=False
     )

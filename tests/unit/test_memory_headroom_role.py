@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import json
-import os
 import shutil
-import subprocess
 
 import pytest
 
-from package_sets import ANSIBLE
+from package_sets import ANSIBLE, run_play_on_localhost
 
 ROLE = ANSIBLE / "roles/memory_headroom"
 
@@ -24,39 +21,20 @@ def apply_role(tmp_path):
     etc = tmp_path / "etc"
     etc.mkdir()
     (etc / "fstab").write_text("UUID=1234 / ext4 defaults 0 1\n")
-    playbook = tmp_path / "play.yml"
-    playbook.write_text(
-        json.dumps(
-            [
-                {
-                    "hosts": "localhost",
-                    "connection": "local",
-                    "gather_facts": False,
-                    "vars": {
-                        "machine_manage_services": False,
-                        "machine_lib_dir": str(tmp_path / "lib"),
-                        "memory_headroom_swapfile": str(tmp_path / "swap.img"),
-                        "memory_headroom_fstab": str(etc / "fstab"),
-                        "memory_headroom_oomd_dropin": str(
-                            etc / "user@.service.d/90-oomd-limit.conf"
-                        ),
-                        "memory_headroom_oomd_swap_dropin": str(
-                            etc / "-.slice.d/90-oomd-no-swap-kill.conf"
-                        ),
-                    },
-                    "roles": [{"role": str(ROLE)}],
-                }
-            ]
+    play_vars = {
+        "machine_manage_services": False,
+        "machine_lib_dir": str(tmp_path / "lib"),
+        "memory_headroom_swapfile": str(tmp_path / "swap.img"),
+        "memory_headroom_fstab": str(etc / "fstab"),
+        "memory_headroom_oomd_dropin": str(etc / "user@.service.d/90-oomd-limit.conf"),
+        "memory_headroom_oomd_swap_dropin": str(
+            etc / "-.slice.d/90-oomd-no-swap-kill.conf"
         ),
-        encoding="utf-8",
-    )
+    }
 
     def run() -> str:
-        result = subprocess.run(
-            ["ansible-playbook", "-i", "localhost,", str(playbook)],
-            env={**os.environ, "ANSIBLE_NOCOLOR": "1"},
-            capture_output=True,
-            text=True,
+        result = run_play_on_localhost(
+            tmp_path, {"vars": play_vars, "roles": [{"role": str(ROLE)}]}
         )
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout

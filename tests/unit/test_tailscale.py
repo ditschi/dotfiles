@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 
 import jinja2
 import yaml
 
+from gpg_helpers import show_keys
 from package_sets import ANSIBLE
 
 ROLE = ANSIBLE / "roles/tailscale"
@@ -16,14 +15,7 @@ FINGERPRINT = "2596A99EAAB33821893C0A79458CA832957F5868"  # pragma: allowlist se
 
 
 def test_pinned_key_has_the_repository_fingerprint(tmp_path):
-    result = subprocess.run(
-        ["gpg", "--show-keys", "--with-colons", str(KEY)],
-        env={**os.environ, "GNUPGHOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    lines = result.stdout.splitlines()
+    lines = show_keys(KEY, tmp_path)
     primary = [
         lines[i + 1].split(":")[9]
         for i, line in enumerate(lines)

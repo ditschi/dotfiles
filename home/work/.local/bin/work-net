@@ -5,6 +5,8 @@ Stand-alone on purpose: it must keep working when the machine CLI is broken,
 because the proxy it keeps usable is needed to fetch a fix. Standard library only.
 """
 
+# aihealth: disable=primitive_obsession -- command lines, state values and times are plain strings, dicts and floats
+
 from __future__ import annotations
 
 import argparse
@@ -25,7 +27,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 KEYRING_TIMEOUT = 5.0
 KINIT_TIMEOUT = 30.0
@@ -83,6 +85,24 @@ class Result:
         return self.returncode == 0 and not self.timed_out
 
 
+def _start(
+    cmd: Sequence[str], *, stdin: int, stderr: int, env: Optional[Dict[str, str]]
+) -> Union[subprocess.Popen, Result]:
+    """Start cmd in its own session; the Result 127 when the program is missing."""
+    try:
+        return subprocess.Popen(
+            list(cmd),
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            text=True,
+            start_new_session=True,
+            env={**os.environ, **env} if env else None,
+        )
+    except FileNotFoundError:
+        return Result(127, stderr=f"{cmd[0]}: not found")
+
+
 def run(
     cmd: Sequence[str],
     *,
@@ -92,18 +112,10 @@ def run(
 ) -> Result:
     """Run cmd; secrets go only through input, never into cmd or the log."""
     debug(f"run {' '.join(cmd)}")
-    try:
-        proc = subprocess.Popen(
-            list(cmd),
-            stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-            env={**os.environ, **env} if env else None,
-        )
-    except FileNotFoundError:
-        return Result(127, stderr=f"{cmd[0]}: not found")
+    stdin = subprocess.PIPE if input is not None else subprocess.DEVNULL
+    proc = _start(cmd, stdin=stdin, stderr=subprocess.PIPE, env=env)
+    if isinstance(proc, Result):
+        return proc
     try:
         out, err = proc.communicate(input, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -125,6 +137,44 @@ def _stop(proc: subprocess.Popen) -> int:
     return -1
 
 
+def _pump(
+    proc: subprocess.Popen, input: str, on_line: Callable[[str], None]
+) -> Tuple[List[str], threading.Thread]:
+    """Feed `input` to the process and hand its output lines to on_line in threads.
+
+    Returns the collected lines and the reader thread."""
+    lines: List[str] = []
+
+    def feed() -> None:
+        with contextlib.suppress(OSError):
+            proc.stdin.write(input)
+            proc.stdin.close()
+
+    def read() -> None:
+        for line in proc.stdout:
+            lines.append(line)
+            on_line(line.rstrip("\n"))
+
+    threads = [threading.Thread(target=f, daemon=True) for f in (feed, read)]
+    for thread in threads:
+        thread.start()
+    return lines, threads[1]
+
+
+def _wait_a_second(proc: subprocess.Popen) -> Optional[int]:
+    """The exit code, or None when the process still runs after a second."""
+    try:
+        return proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def _became_ready(
+    ready: Optional[Callable[[List[str]], bool]], lines: List[str]
+) -> bool:
+    return ready is not None and ready(lines)
+
+
 def run_lines(
     cmd: Sequence[str],
     *,
@@ -141,50 +191,28 @@ def run_lines(
     longer applies, and without wait_after_ready it is left running in the
     background (its remaining output still reaches on_line)."""
     debug(f"run {' '.join(cmd)}")
-    try:
-        proc = subprocess.Popen(
-            list(cmd),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            start_new_session=True,
-            env={**os.environ, **env} if env else None,
-        )
-    except FileNotFoundError:
-        return Result(127, stderr=f"{cmd[0]}: not found")
-    lines: List[str] = []
-
-    def feed() -> None:
-        with contextlib.suppress(OSError):
-            proc.stdin.write(input)
-            proc.stdin.close()
-
-    def read() -> None:
-        for line in proc.stdout:
-            lines.append(line)
-            on_line(line.rstrip("\n"))
-
-    threads = [threading.Thread(target=f, daemon=True) for f in (feed, read)]
-    for thread in threads:
-        thread.start()
+    proc = _start(cmd, stdin=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    if isinstance(proc, Result):
+        return proc
+    lines, reader = _pump(proc, input, on_line)
     deadline = time.monotonic() + timeout
-    is_ready = False
     while True:
-        try:
-            code = proc.wait(timeout=1)
-            threads[1].join(5)
-            return Result(0 if is_ready else code, "".join(lines))
-        except subprocess.TimeoutExpired:
-            pass
-        if not is_ready and ready is not None and ready(lines):
-            is_ready = True
-            if not wait_after_ready:
-                debug(f"{cmd[0]} ready; leaving it running in the background")
-                return Result(0, "".join(lines))
-        if not is_ready and time.monotonic() > deadline:
+        code = _wait_a_second(proc)
+        if code is not None:
+            reader.join(5)
+            return Result(code, "".join(lines))
+        if _became_ready(ready, lines):
+            break
+        if time.monotonic() > deadline:
             log(f"{cmd[0]} stopped after {timeout:g} s")
             return Result(_stop(proc), "".join(lines), timed_out=True)
+    if not wait_after_ready:
+        debug(f"{cmd[0]} ready; leaving it running in the background")
+        return Result(0, "".join(lines))
+    while _wait_a_second(proc) is None:
+        pass
+    reader.join(5)
+    return Result(0, "".join(lines))
 
 
 def keyring_unlocked() -> bool:
@@ -323,10 +351,15 @@ class Guard:
             return None
         if data.get("stopped"):
             return f"stopped: {data['stopped']}"
-        last = data.get("last_failure")
-        if data["failures"] and last and self.clock() - last < GUARD_SPACING:
+        if self._recent_failure(data):
             return "waiting 15 minutes after a rejected password"
         return None
+
+    def _recent_failure(self, data: dict) -> bool:
+        last = data.get("last_failure")
+        if not (data["failures"] and last):
+            return False
+        return self.clock() - last < GUARD_SPACING
 
     def record(self, outcome: str, password: str) -> None:
         data = self.load()
@@ -386,10 +419,8 @@ def _klist_time(day: str, clock: str) -> float:
     raise ValueError(f"unknown klist time {day} {clock}")
 
 
-def parse_klist(text: str) -> Optional[Ticket]:
-    """The ticket-granting ticket of the default principal (C-locale klist)."""
-    lines = text.splitlines()
-    principal = next(
+def _default_principal(lines: List[str]) -> Optional[str]:
+    return next(
         (
             ln.split(":", 1)[1].strip()
             for ln in lines
@@ -397,6 +428,20 @@ def parse_klist(text: str) -> Optional[Ticket]:
         ),
         None,
     )
+
+
+def _renew_until(lines: List[str], index: int) -> Optional[float]:
+    """The `renew until` time on the line after the ticket line, if there is one."""
+    following = lines[index + 1].split() if index + 1 < len(lines) else []
+    if following[:2] == ["renew", "until"] and len(following) >= 4:
+        return _klist_time(following[2], following[3])
+    return None
+
+
+def parse_klist(text: str) -> Optional[Ticket]:
+    """The ticket-granting ticket of the default principal (C-locale klist)."""
+    lines = text.splitlines()
+    principal = _default_principal(lines)
     if not principal:
         return None
     realm = principal.rsplit("@", 1)[-1]
@@ -404,10 +449,7 @@ def parse_klist(text: str) -> Optional[Ticket]:
     for index, line in enumerate(lines):
         parts = line.split()
         if len(parts) >= 5 and parts[4] == tgt:
-            renew = None
-            following = lines[index + 1].split() if index + 1 < len(lines) else []
-            if following[:2] == ["renew", "until"] and len(following) >= 4:
-                renew = _klist_time(following[2], following[3])
+            renew = _renew_until(lines, index)
             return Ticket(principal, _klist_time(parts[2], parts[3]), renew)
     return None
 
@@ -439,31 +481,51 @@ def default_realm() -> Optional[str]:
     return None
 
 
-def kdc_hosts(realm: str) -> List[Tuple[str, int]]:
-    """KDCs from krb5.conf, else DNS SRV records, else the realm's domain."""
-    hosts: List[Tuple[str, int]] = []
+def _krb5_text() -> str:
     try:
-        text = krb5_conf().read_text()
+        return krb5_conf().read_text()
     except OSError:
-        text = ""
+        return ""
+
+
+def _krb5_structure(
+    line: str, section: str, in_realm: bool, realm: str
+) -> Optional[Tuple[str, bool]]:
+    """(section, in the realm's block) after a section or block line, else None."""
+    if line.startswith("["):
+        return line, False
+    if section == "[realms]" and line.replace(" ", "").startswith(f"{realm}={{"):
+        return section, True
+    if in_realm and line.startswith("}"):
+        return section, False
+    return None
+
+
+def _conf_kdcs(text: str, realm: str) -> List[Tuple[str, int]]:
+    hosts: List[Tuple[str, int]] = []
     section, in_realm = "", False
     for raw in text.splitlines():
         line = raw.strip()
-        if line.startswith("["):
-            section, in_realm = line, False
-        elif section == "[realms]" and line.replace(" ", "").startswith(f"{realm}={{"):
-            in_realm = True
-        elif in_realm and line.startswith("}"):
-            in_realm = False
+        state = _krb5_structure(line, section, in_realm, realm)
+        if state is not None:
+            section, in_realm = state
         elif in_realm and line.split("=")[0].strip() == "kdc":
             host, _, port = line.split("=", 1)[1].strip().partition(":")
             hosts.append((host, int(port or 88)))
+    return hosts
+
+
+def _dns_kdcs(realm: str) -> List[Tuple[str, int]]:
+    srv = run(["dig", "+short", "SRV", f"_kerberos._tcp.{realm}"], timeout=KDC_TIMEOUT)
+    records = sorted(line.split() for line in srv.stdout.splitlines() if line)
+    return [(r[3].rstrip("."), int(r[2])) for r in records if len(r) == 4]
+
+
+def kdc_hosts(realm: str) -> List[Tuple[str, int]]:
+    """KDCs from krb5.conf, else DNS SRV records, else the realm's domain."""
+    hosts = _conf_kdcs(_krb5_text(), realm)
     if not hosts and shutil.which("dig"):
-        srv = run(
-            ["dig", "+short", "SRV", f"_kerberos._tcp.{realm}"], timeout=KDC_TIMEOUT
-        )
-        records = sorted(line.split() for line in srv.stdout.splitlines() if line)
-        hosts = [(r[3].rstrip("."), int(r[2])) for r in records if len(r) == 4]
+        hosts = _dns_kdcs(realm)
     return hosts or [(realm.lower(), 88)]
 
 
@@ -546,6 +608,23 @@ def renew_before() -> float:
         return RENEW_BEFORE
 
 
+def _renewable(ticket: Optional[Ticket], now: float) -> bool:
+    if not ticket:
+        return False
+    return now < ticket.expires and (ticket.renew_until or 0) > ticket.expires
+
+
+def _renew_without_password() -> bool:
+    renewed = run(["kinit", "-R"], timeout=KINIT_TIMEOUT, env=C_LOCALE)
+    if renewed.ok:
+        log("Kerberos ticket renewed without password")
+        record_last("kerberos-renew", "ok")
+        keyring_sync(getpass.getuser())
+        return True
+    log(f"renewal failed: {(renewed.stderr or renewed.stdout).strip()}")
+    return False
+
+
 def kerberos_refresh(auto: bool) -> int:
     """Renew early without a password; use the password only when needed."""
     ticket = current_ticket()
@@ -562,14 +641,8 @@ def kerberos_refresh(auto: bool) -> int:
     if not kdc_reachable(realm):
         log("KDC not reachable; no ticket request")
         return 0
-    if ticket and now < ticket.expires and (ticket.renew_until or 0) > ticket.expires:
-        renewed = run(["kinit", "-R"], timeout=KINIT_TIMEOUT, env=C_LOCALE)
-        if renewed.ok:
-            log("Kerberos ticket renewed without password")
-            record_last("kerberos-renew", "ok")
-            keyring_sync(getpass.getuser())
-            return 0
-        log(f"renewal failed: {(renewed.stderr or renewed.stdout).strip()}")
+    if _renewable(ticket, now) and _renew_without_password():
+        return 0
     status = kinit_with_password(auto)
     keyring_sync(getpass.getuser())
     return status
@@ -763,6 +836,12 @@ class Facts:
     since_event: float
 
 
+def _reconnecting(facts: Facts) -> bool:
+    if not (facts.client or facts.connecting):
+        return False
+    return facts.since_event < VPN_GRACE
+
+
 def decide(facts: Facts) -> Tuple[str, str]:
     """What the watcher does now: kerberos, connect or wait, with the reason."""
     if facts.kdc:
@@ -771,7 +850,7 @@ def decide(facts: Facts) -> Tuple[str, str]:
         return "wait", "no network connection"
     if facts.paused:
         return "wait", "paused after a manual disconnect"
-    if (facts.client or facts.connecting) and facts.since_event < VPN_GRACE:
+    if _reconnecting(facts):
         return "wait", "VPN client is reconnecting by itself"
     if facts.guard.startswith("stopped"):
         return "wait", f"failure guard {facts.guard}"
@@ -931,32 +1010,29 @@ def _when(epoch: float) -> str:
     return f"{datetime.fromtimestamp(epoch):%Y-%m-%d %H:%M}"
 
 
-def status() -> int:
-    ticket = current_ticket()
-    if ticket:
-        renew = (
-            f", renewable until {_when(ticket.renew_until)}"
-            if ticket.renew_until
-            else ""
-        )
-        print(
-            f"Kerberos ticket:  {ticket.principal}, valid until {_when(ticket.expires)}{renew}"
-        )
-    else:
+def _print_ticket(ticket: Optional[Ticket]) -> None:
+    if not ticket:
         print("Kerberos ticket:  none")
-    realm = ticket.realm if ticket else default_realm()
-    if realm:
-        reach = "reachable" if kdc_reachable(realm) else "not reachable"
-        print(f"KDC:              {realm} {reach}")
-    print(f"Failure guard:    {guard().describe()}")
-    if (osd_dir() / "connect_vpn.sh").exists():
-        client = run(["pgrep", "-x", "openconnect"], timeout=5).ok
-        print(f"VPN client:       {'running' if client else 'not running'}")
-        paused = "paused until login or wake" if pause_marker().exists() else "active"
-        print(f"VPN watcher:      {paused}")
-        days = cert_days_left()
-        if days is not None:
-            print(f"VPN certificate:  {days} days left")
+        return
+    renew = (
+        f", renewable until {_when(ticket.renew_until)}" if ticket.renew_until else ""
+    )
+    print(
+        f"Kerberos ticket:  {ticket.principal}, valid until {_when(ticket.expires)}{renew}"
+    )
+
+
+def _print_vpn_status() -> None:
+    client = run(["pgrep", "-x", "openconnect"], timeout=5).ok
+    print(f"VPN client:       {'running' if client else 'not running'}")
+    paused = "paused until login or wake" if pause_marker().exists() else "active"
+    print(f"VPN watcher:      {paused}")
+    days = cert_days_left()
+    if days is not None:
+        print(f"VPN certificate:  {days} days left")
+
+
+def _print_last_action() -> None:
     last = read_json(state_dir() / "last.json")
     if last.get("time"):
         print(
@@ -964,6 +1040,19 @@ def status() -> int:
         )
     else:
         print("Last action:      none")
+
+
+def status() -> int:
+    ticket = current_ticket()
+    _print_ticket(ticket)
+    realm = ticket.realm if ticket else default_realm()
+    if realm:
+        reach = "reachable" if kdc_reachable(realm) else "not reachable"
+        print(f"KDC:              {realm} {reach}")
+    print(f"Failure guard:    {guard().describe()}")
+    if (osd_dir() / "connect_vpn.sh").exists():
+        _print_vpn_status()
+    _print_last_action()
     print(f"Log:              {state_dir() / 'work-net.log'}")
     return 0
 
@@ -1000,6 +1089,37 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
+def _kinit_command(args: argparse.Namespace) -> int:
+    extra = [a for a in args.kinit_args if a != "--"]
+    return kinit_with_password(args.auto, extra)
+
+
+def _guard_status(_args: argparse.Namespace) -> int:
+    print(guard().describe())
+    return 0
+
+
+def _guard_reset(_args: argparse.Namespace) -> int:
+    with guard().locked() as stop:
+        stop.reset("manual reset")
+    return 0
+
+
+# (group, command) -> handler; the handlers look the functions up when they run.
+COMMANDS: Dict[Tuple[str, Optional[str]], Callable[[argparse.Namespace], int]] = {
+    ("keyring", "sync"): lambda args: keyring_sync(getpass.getuser()),
+    ("kerberos", "refresh"): lambda args: kerberos_refresh(args.auto),
+    ("kerberos", "kinit"): _kinit_command,
+    ("guard", "status"): _guard_status,
+    ("guard", "reset"): _guard_reset,
+    ("status", None): lambda args: status(),
+    ("vpn", "connect"): lambda args: vpn_connect(args.auto),
+    ("vpn", "disconnect"): lambda args: vpn_disconnect(),
+    ("vpn", "watch"): lambda args: vpn_watch(),
+    ("vpn", "check"): lambda args: vpn_check(args.dry_run),
+}
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     global verbose
     args = parser().parse_args(argv)
@@ -1007,32 +1127,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     local_bin = str(Path.home() / ".local/bin")
     if local_bin not in os.environ.get("PATH", "").split(":"):
         os.environ["PATH"] = f"{local_bin}:{os.environ.get('PATH', '')}"
-    command = (args.group, getattr(args, "command", None))
-    if command == ("keyring", "sync"):
-        return keyring_sync(getpass.getuser())
-    if command == ("kerberos", "refresh"):
-        return kerberos_refresh(args.auto)
-    if command == ("kerberos", "kinit"):
-        extra = [a for a in args.kinit_args if a != "--"]
-        return kinit_with_password(args.auto, extra)
-    if command == ("guard", "status"):
-        print(guard().describe())
-        return 0
-    if command == ("guard", "reset"):
-        with guard().locked() as stop:
-            stop.reset("manual reset")
-        return 0
-    if command == ("status", None):
-        return status()
-    if command == ("vpn", "connect"):
-        return vpn_connect(args.auto)
-    if command == ("vpn", "disconnect"):
-        return vpn_disconnect()
-    if command == ("vpn", "watch"):
-        return vpn_watch()
-    if command == ("vpn", "check"):
-        return vpn_check(args.dry_run)
-    return 2
+    handler = COMMANDS.get((args.group, getattr(args, "command", None)))
+    return handler(args) if handler else 2
 
 
 if __name__ == "__main__":

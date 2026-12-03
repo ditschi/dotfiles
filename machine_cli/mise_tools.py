@@ -1,5 +1,7 @@
 """Install the user-space tools declared in the mise configuration."""
 
+# aihealth: disable=primitive_obsession -- tool names, UUIDs, paths and environments are plain strings and dicts
+
 from __future__ import annotations
 
 import hashlib
@@ -27,8 +29,9 @@ TB_EXTENSION_URL = (
 )
 TB_EXTENSION_SHA256 = "999a3ef550153d49946007375109379d3c69d01701e5ee2f5df2a3ab43f3bdc9"  # pragma: allowlist secret
 GNOME_FEATURE = "gnome"
+DDTERM_UUID = "ddterm@amezin.github.com"
 GNOME_EXTENSIONS = (
-    "ddterm@amezin.github.com",
+    DDTERM_UUID,
     "gTile@vibou",
     "clipboard-indicator@tudmotu.com",
     "quick-settings-audio-panel@rayzeq.github.io",
@@ -109,15 +112,14 @@ class MiseToolsMixin:
         link = self.home / ".local" / "share" / "fonts" / FONT_LINK
         current = link.resolve() if link.is_symlink() else None
         if not wanted:
-            if current is not None and "mise" in link.resolve().parts:
-                link.unlink()
-                log("removed the Nerd Font link")
+            _drop_mise_font_link(link, current)
             return
         where = system.run(
             ["mise", "where", FONT_TOOL], env=env, check=False, capture=True
         )
-        installed = Path((where.stdout or "").strip())
-        if not (where.stdout or "").strip() or not installed.is_dir():
+        printed = (where.stdout or "").strip()
+        installed = Path(printed)
+        if not printed or not installed.is_dir():
             log("Nerd Font is not installed; skipping the font link")
             return
         if current == installed.resolve():
@@ -166,36 +168,18 @@ class MiseToolsMixin:
         failed = False
         installed = False
         for uuid in (*uuids, *system_uuids):
-            present = (user_dir / uuid).is_dir() or (system_dir / uuid).is_dir()
-            if not present and uuid in uuids:
+            if not ((user_dir / uuid).is_dir() or (system_dir / uuid).is_dir()):
+                if uuid not in uuids:
+                    log(f"{uuid} is not installed on this system; skipping it")
+                    continue
                 log(f"installing the GNOME extension {uuid}")
-                done = system.run(
-                    ["mise", "exec", "--", "gext", "-F", "install", uuid],
-                    env=env,
-                    check=False,
-                    capture=True,
-                )
-                if done.returncode != 0:
-                    output = (done.stderr or done.stdout or "").strip().splitlines()
-                    why = output[0] if output else f"exit code {done.returncode}"
-                    log(f"could not install {uuid}: {why}; skipping it")
+                if not self._install_extension(env, uuid):
                     failed = True
                     continue
                 installed = True
-            elif not present:
-                log(f"{uuid} is not installed on this system; skipping it")
+            if uuid == DDTERM_UUID and not _repair_launcher(user_dir, uuid):
+                failed = True
                 continue
-            if uuid == "ddterm@amezin.github.com":
-                launcher = user_dir / uuid / "bin" / "com.github.amezin.ddterm"
-                try:
-                    if launcher.is_file():
-                        mode = launcher.stat().st_mode
-                        if not mode & stat.S_IXUSR:
-                            launcher.chmod(mode | stat.S_IXUSR)
-                except OSError as exc:
-                    warn(f"could not repair the Ddterm launcher permissions: {exc}")
-                    failed = True
-                    continue
             system.run(
                 ["mise", "exec", "--", "gext", "-F", "enable", uuid],
                 env=env,
@@ -203,6 +187,20 @@ class MiseToolsMixin:
                 capture=True,
             )
         return installed, failed
+
+    def _install_extension(self, env: dict, uuid: str) -> bool:
+        done = system.run(
+            ["mise", "exec", "--", "gext", "-F", "install", uuid],
+            env=env,
+            check=False,
+            capture=True,
+        )
+        if done.returncode == 0:
+            return True
+        output = (done.stderr or done.stdout or "").strip().splitlines()
+        why = output[0] if output else f"exit code {done.returncode}"
+        log(f"could not install {uuid}: {why}; skipping it")
+        return False
 
     def load_gnome_extension_settings(self) -> None:
         """`dconf load` of the shipped settings, once per host; later GUI changes are kept."""
@@ -272,6 +270,27 @@ class MiseToolsMixin:
         except (SystemExit, OSError):
             return False
         return True
+
+
+def _drop_mise_font_link(link: Path, current: Path | None) -> None:
+    """Remove the font link when it points into a mise install."""
+    if current is not None and "mise" in link.resolve().parts:
+        link.unlink()
+        log("removed the Nerd Font link")
+
+
+def _repair_launcher(user_dir: Path, uuid: str) -> bool:
+    """Make the Ddterm launcher executable; False (with a warning) when that fails."""
+    launcher = user_dir / uuid / "bin" / "com.github.amezin.ddterm"
+    try:
+        if launcher.is_file():
+            mode = launcher.stat().st_mode
+            if not mode & stat.S_IXUSR:
+                launcher.chmod(mode | stat.S_IXUSR)
+    except OSError as exc:
+        warn(f"could not repair the Ddterm launcher permissions: {exc}")
+        return False
+    return True
 
 
 def _sha256(data: bytes) -> str:

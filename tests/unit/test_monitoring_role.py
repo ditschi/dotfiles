@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from package_sets import ANSIBLE
+from gpg_helpers import fingerprints
+from package_sets import ANSIBLE, run_play_on_localhost
 
 ROLE = ANSIBLE / "roles/monitoring"
 KEY = ROLE / "files/influxdata-archive.asc"
@@ -25,18 +26,7 @@ FINGERPRINT = "24C975CBA61A024EE1B631787C3D57159FC2F927"  # pragma: allowlist se
 
 
 def test_pinned_key_has_the_influxdata_fingerprint(tmp_path):
-    result = subprocess.run(
-        ["gpg", "--show-keys", "--with-colons", str(KEY)],
-        env={**os.environ, "GNUPGHOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    primary = [
-        line.split(":")[9]
-        for line in result.stdout.splitlines()
-        if line.startswith("fpr:")
-    ][0]
+    primary = fingerprints(KEY, tmp_path)[0]
     assert primary == FINGERPRINT
 
 
@@ -338,58 +328,29 @@ def _fetch(
     tmp_path: Path, release: Path, keyring: Path, arch: str = "armhf"
 ) -> subprocess.CompletedProcess:
     """Run the role's download and signature check against the fake release."""
-    playbook = tmp_path / "fetch.yml"
-    playbook.write_text(
-        json.dumps(
-            [
-                {
-                    "hosts": "localhost",
-                    "connection": "local",
-                    "gather_facts": False,
-                    "vars": {
-                        "monitoring_telegraf_version": "9.9.9",
-                        "monitoring_telegraf_url_base": release.as_uri(),
-                        "monitoring_telegraf_keyring": str(keyring),
-                        "monitoring_telegraf_arch": arch,
-                    },
-                    "tasks": [
-                        {
-                            "block": [
-                                {
-                                    "ansible.builtin.include_role": {
-                                        "name": str(ROLE),
-                                        "tasks_from": "fetch_telegraf.yml",
-                                    }
-                                },
-                                {
-                                    "ansible.builtin.debug": {
-                                        "msg": "fetched {{ monitoring_telegraf_deb }}"
-                                    }
-                                },
-                            ],
-                            # as the role does after the install
-                            "always": [
-                                {
-                                    "ansible.builtin.file": {
-                                        "path": "{{ monitoring_telegraf_tmp.path }}",
-                                        "state": "absent",
-                                    },
-                                    "when": "monitoring_telegraf_tmp.path is defined",
-                                }
-                            ],
-                        }
-                    ],
-                }
-            ]
-        ),
-        encoding="utf-8",
-    )
-    return subprocess.run(
-        ["ansible-playbook", "-i", "localhost,", str(playbook)],
-        env={**os.environ, "ANSIBLE_NOCOLOR": "1"},
-        capture_output=True,
-        text=True,
-    )
+    include = {"name": str(ROLE), "tasks_from": "fetch_telegraf.yml"}
+    # as the role does after the install
+    cleanup = {
+        "ansible.builtin.file": {
+            "path": "{{ monitoring_telegraf_tmp.path }}",
+            "state": "absent",
+        },
+        "when": "monitoring_telegraf_tmp.path is defined",
+    }
+    block = [
+        {"ansible.builtin.include_role": include},
+        {"ansible.builtin.debug": {"msg": "fetched {{ monitoring_telegraf_deb }}"}},
+    ]
+    play = {
+        "vars": {
+            "monitoring_telegraf_version": "9.9.9",
+            "monitoring_telegraf_url_base": release.as_uri(),
+            "monitoring_telegraf_keyring": str(keyring),
+            "monitoring_telegraf_arch": arch,
+        },
+        "tasks": [{"block": block, "always": [cleanup]}],
+    }
+    return run_play_on_localhost(tmp_path, play)
 
 
 needs_gpgv = pytest.mark.skipif(not shutil.which("gpgv"), reason="gpgv not installed")

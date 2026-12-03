@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Scratch mise setup for CI and lock refreshes: a global config dir with every group's
+# fragment, whose mise.lock and locks/ link into the checkout, so `mise lock --global`
+# writes the repository's lock. Never touches ~/.config/mise.
+# Usage: scripts/mise-ci-config <scratch-dir>
+# Prints KEY=value lines (MISE_VERSION from bootstrap and the MISE_* dirs) for
+# "$GITHUB_ENV" or `set -a; source`.
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+    echo "usage: $0 <scratch-dir>" >&2
+    exit 2
+fi
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+scratch="$(mkdir -p "$1" && cd "$1" && pwd)"
+core="$repo/home/core/.config/mise"
+config="$scratch/config"
+
+# shellcheck disable=SC2016 # The literal ${MISE_VERSION:-...} line of bootstrap is matched, not expanded.
+version="$(sed -n 's/^MISE_VERSION="${MISE_VERSION:-\([0-9.]*\)}"$/\1/p' "$repo/bootstrap")"
+if [[ -z $version ]]; then
+    echo "$0: no MISE_VERSION default found in bootstrap" >&2
+    exit 1
+fi
+
+rm -rf "$config"
+mkdir -p "$config/conf.d" "$scratch/data" "$scratch/cache" "$scratch/state"
+cp "$core/config.toml" "$config/config.toml"
+ln -s "$core/mise.lock" "$config/mise.lock"
+ln -s "$core/locks" "$config/locks"
+for fragment in "$repo"/home/*/.config/mise/conf.d/*.toml; do
+    ln -s "$fragment" "$config/conf.d/"
+done
+
+# No MISE_GLOBAL_CONFIG_FILE: with it, mise 2026.10 ignores conf.d/, sees no tools and
+# prunes every entry from the lock.
+cat <<EOF
+MISE_VERSION=$version
+MISE_CONFIG_DIR=$config
+MISE_DATA_DIR=$scratch/data
+MISE_CACHE_DIR=$scratch/cache
+MISE_STATE_DIR=$scratch/state
+MISE_TRUSTED_CONFIG_PATHS=$repo:$config
+EOF

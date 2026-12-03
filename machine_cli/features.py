@@ -4,6 +4,8 @@ The table lives in ansible/group_vars/all/features.yml so that Ansible and the C
 read the same file; Ansible mirrors `allowed` in the `machine_features` group var.
 """
 
+# aihealth: disable=primitive_obsession -- context, device, feature and group names are plain strings
+
 from __future__ import annotations
 
 from functools import lru_cache

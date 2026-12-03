@@ -5,12 +5,14 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from machine_loader import load_machine_module
+from bw_machine_helpers import bw_home_env
+from machine_loader import offline_machine
 from package_sets import REPO
 from test_ssh_host_keys import fingerprint, make_key
 
@@ -32,31 +34,16 @@ Host nas
 
 def client(tmp_path, monkeypatch, fake_bw, context="private", git=False):
     bw, store = fake_bw
-    repo = tmp_path / "dotfiles"
+    repo, home = bw_home_env(tmp_path, monkeypatch, bw)
     (repo / "home/core/.ssh").mkdir(parents=True)
     (repo / "machine/ssh_host_keys").mkdir(parents=True)
     (repo / "machine/ssh_keys").mkdir(parents=True)
     if git:
+        shutil.rmtree(repo / ".git")
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    else:
-        (repo / ".git").mkdir()
-    home = tmp_path / "home"
-    (home / ".ssh").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
+    (home / ".ssh").mkdir()
     monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
-    monkeypatch.setenv("DOTFILES_REPO", str(repo))
-    monkeypatch.setenv("PATH", f"{bw.parent}:{os.environ.get('PATH', '')}")
-    monkeypatch.setenv("BW_SESSION", "fake-session")
-    monkeypatch.setenv("MACHINE_APPLIED_HOST_FILE", str(home / ".config/machine/p.yml"))
-    monkeypatch.setenv(
-        "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
-    )
-    monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
-    cli = load_machine_module("machine_ssh_client", MACHINE)
-    monkeypatch.setattr(cli.system, "in_docker", lambda: False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: False)
-    monkeypatch.setattr(cli.system, "hostname_short", lambda: HOST)
-    machine = cli.Machine()
+    cli, machine = offline_machine(monkeypatch, "machine_ssh_client", MACHINE, HOST)
     machine.write_profile(context, "desktop", ["zsh-full", "ssh-host-key"], [])
     return cli, machine, home, repo, store
 
@@ -231,8 +218,8 @@ def test_legacy_hosts_fill_only_gaps(tmp_path, monkeypatch, fake_bw):
     legacy = (home / ".ssh/config.d/90-legacy").read_text()
     assert "Host rinkhals" in legacy and "Host nas" not in legacy
     assert "IdentityFile ~/.ssh/id_ed25519" in legacy
-    [item] = [i for i in machine.ssh_attention() if "replaced" in i[1]]
-    assert "rinkhals" in item[1]
+    [item] = [i for i in machine.ssh_attention() if "replaced" in i.text]
+    assert "rinkhals" in item.text
 
 
 def test_legacy_resolution_moves_and_drops(tmp_path, monkeypatch, fake_bw):
@@ -323,7 +310,7 @@ def test_local_block_is_carried_and_listed(tmp_path, monkeypatch, fake_bw):
     text = path.read_text()
     assert text.index("local only") < text.index("Host test-vm")
     assert "test-vm" not in note_text(store)
-    assert any("test-vm" in item[1] for item in machine.ssh_attention())
+    assert any("test-vm" in item.text for item in machine.ssh_attention())
     # a second run keeps it exactly once
     machine.pull_ssh_host_list()
     assert path.read_text().count("Host test-vm") == 1
@@ -367,7 +354,7 @@ def test_failed_write_keeps_block_local(tmp_path, monkeypatch, fake_bw):
     monkeypatch.setattr(machine, "_add_to_bitwarden", lambda *_a: False)
     machine.pull_ssh_host_list()
     assert "local only" in path.read_text()
-    assert any("test-vm" in item[1] for item in machine.ssh_attention())
+    assert any("test-vm" in item.text for item in machine.ssh_attention())
 
 
 # --- repository key files -------------------------------------------------------------
@@ -396,8 +383,8 @@ def test_unpushed_key_files_item(tmp_path, monkeypatch, fake_bw):
         tmp_path, monkeypatch, fake_bw, git=True
     )
     (repo / "machine/ssh_host_keys/nas.pub").write_text("ssh-ed25519 AAAAnas nas\n")
-    [item] = [i for i in machine.ssh_attention() if "not pushed" in i[1]]
-    assert "machine/ssh_host_keys/nas.pub" in item[1]
+    [item] = [i for i in machine.ssh_attention() if "not pushed" in i.text]
+    assert "machine/ssh_host_keys/nas.pub" in item.text
 
 
 # --- known hosts and gateways --------------------------------------------------------
@@ -442,7 +429,7 @@ def test_second_home_gateway_item_and_cleanup(tmp_path, monkeypatch, fake_bw):
         "cc": {"state": "away", "seen": 3},
     }))  # fmt: skip
     assert machine.old_home_gateways() == ["aa"]
-    assert any("home gateway" in i[1] for i in machine.ssh_attention())
+    assert any("home gateway" in i.text for i in machine.ssh_attention())
     monkeypatch.setattr(cli.system, "choose", lambda _t, choices, d: d)
     machine.resolve_home_gateways()
     assert set(json.loads(cache.read_text())) == {"bb", "cc"}
@@ -483,14 +470,11 @@ def test_add_work_host_to_list(tmp_path, monkeypatch, fake_bw):
     assert not list((repo / "machine/ssh_host_keys").glob("*.pub"))
 
 
-def test_add_home_host_with_routes(tmp_path, monkeypatch, fake_bw):
+def add_newbox_as_home_host(tmp_path, monkeypatch, fake_bw, answers: dict) -> str:
+    """Add `newbox` to the host list of LIST as a home host; returns the new list."""
     cli, machine, _home, _repo, store = client(tmp_path, monkeypatch, fake_bw)
     put_note(store, LIST)
-    prompts(
-        monkeypatch,
-        cli,
-        {"Address": "192.168.1.9", "Tunnel port on the jump host": 2225},
-    )
+    prompts(monkeypatch, cli, answers)
     monkeypatch.setattr(
         cli.system,
         "prompt_yes_no",
@@ -499,7 +483,16 @@ def test_add_home_host_with_routes(tmp_path, monkeypatch, fake_bw):
     monkeypatch.setattr(machine, "ssh_login_test", lambda alias: True)
     monkeypatch.setattr(machine, "add_known_host", lambda *a: 0)
     machine.cmd_ssh_add("newbox")
-    text = note_text(store)
+    return note_text(store)
+
+
+def test_add_home_host_with_routes(tmp_path, monkeypatch, fake_bw):
+    text = add_newbox_as_home_host(
+        tmp_path,
+        monkeypatch,
+        fake_bw,
+        {"Address": "192.168.1.9", "Tunnel port on the jump host": 2225},
+    )
     assert (
         "ProxyCommand ~/.local/bin/ssh-route %k lan=192.168.1.9:22 jump=oracle:2225"
         in text
@@ -555,27 +548,34 @@ def test_remove_home_host(tmp_path, monkeypatch, fake_bw):
     assert "homeserver" not in (home / ".ssh/config.d/20-home").read_text()
 
 
-def test_edit_rejects_invalid_text(tmp_path, monkeypatch, fake_bw):
-    cli, machine, _home, _repo, store = client(tmp_path, monkeypatch, fake_bw)
+def client_with_editor(tmp_path, monkeypatch, fake_bw, script: str):
+    """A client whose host list is LIST and whose $EDITOR runs the shell `script`."""
+    cli, machine, home, _repo, store = client(tmp_path, monkeypatch, fake_bw)
     put_note(store, LIST)
     editor = tmp_path / "editor"
-    editor.write_text("#!/bin/sh\necho '  BadOption yes' >> \"$1\"\n")
+    editor.write_text(f"#!/bin/sh\n{script}\n")
     editor.chmod(0o755)
     monkeypatch.setenv("EDITOR", str(editor))
     monkeypatch.setattr(cli.system, "is_tty", lambda: True)
+    return cli, machine, home, store
+
+
+def test_edit_rejects_invalid_text(tmp_path, monkeypatch, fake_bw):
+    cli, machine, _home, store = client_with_editor(
+        tmp_path, monkeypatch, fake_bw, "echo '  BadOption yes' >> \"$1\""
+    )
     monkeypatch.setattr(cli.system, "choose", lambda _t, choices, _d: choices[1])
     machine.cmd_ssh_edit()
     assert note_text(store) == LIST
 
 
 def test_edit_saves_valid_text(tmp_path, monkeypatch, fake_bw):
-    cli, machine, home, _repo, store = client(tmp_path, monkeypatch, fake_bw)
-    put_note(store, LIST)
-    editor = tmp_path / "editor"
-    editor.write_text("#!/bin/sh\nprintf '\\nHost extra\\n  User x\\n' >> \"$1\"\n")
-    editor.chmod(0o755)
-    monkeypatch.setenv("EDITOR", str(editor))
-    monkeypatch.setattr(cli.system, "is_tty", lambda: True)
+    _cli, machine, home, store = client_with_editor(
+        tmp_path,
+        monkeypatch,
+        fake_bw,
+        "printf '\\nHost extra\\n  User x\\n' >> \"$1\"",
+    )
     machine.cmd_ssh_edit()
     assert "Host extra" in note_text(store)
     assert "Host extra" in (home / ".ssh/config.d/20-home").read_text()
@@ -670,12 +670,18 @@ def test_jump_tunnels_for_the_jump_host():
     assert jump_tunnels(TUNNEL_LIST, "homeserver") == []
 
 
-def test_jump_host_vars_keys_and_missing(tmp_path, monkeypatch, fake_bw):
+def tunnel_client(tmp_path, monkeypatch, fake_bw, homeserver_key: str):
+    """A client with the tunnel host list in config.d and homeserver's key file."""
     _, machine, home, repo, _ = client(tmp_path, monkeypatch, fake_bw)
     (home / ".ssh/config.d").mkdir(parents=True)
     (home / ".ssh/config.d/20-home").write_text(TUNNEL_LIST)
-    (repo / "machine/ssh_keys/homeserver.pub").write_text(
-        "ssh-ed25519 AAAAhome ditschi@homeserver\n"
+    (repo / "machine/ssh_keys/homeserver.pub").write_text(homeserver_key)
+    return machine, repo
+
+
+def test_jump_host_vars_keys_and_missing(tmp_path, monkeypatch, fake_bw):
+    machine, repo = tunnel_client(
+        tmp_path, monkeypatch, fake_bw, "ssh-ed25519 AAAAhome ditschi@homeserver\n"
     )
     (repo / "machine/ssh_keys/offsite-nas.pub").write_text("ssh-ed25519 AAAAwrong x\n")
     (repo / "machine/ssh_tunnel_keys").mkdir()
@@ -719,11 +725,8 @@ def test_jump_host_vars_without_a_block_of_the_target(tmp_path, monkeypatch, fak
 
 
 def test_jump_host_vars_skip_lines_that_are_no_key(tmp_path, monkeypatch, fake_bw):
-    _, machine, home, repo, _ = client(tmp_path, monkeypatch, fake_bw)
-    (home / ".ssh/config.d").mkdir(parents=True)
-    (home / ".ssh/config.d/20-home").write_text(TUNNEL_LIST)
-    (repo / "machine/ssh_keys/homeserver.pub").write_text(
-        'command="x" ssh-ed25519 AAAA\n'
+    machine, _repo = tunnel_client(
+        tmp_path, monkeypatch, fake_bw, 'command="x" ssh-ed25519 AAAA\n'
     )
     values = machine.jump_host_vars("privatecloud")
     assert values["jump_host_tunnels"] == []
@@ -746,15 +749,8 @@ def test_free_tunnel_port():
 
 
 def test_add_suggests_the_next_free_tunnel_port(tmp_path, monkeypatch, fake_bw):
-    cli, machine, _home, _repo, store = client(tmp_path, monkeypatch, fake_bw)
-    put_note(store, LIST)  # homeserver uses jump=oracle:2223
-    prompts(monkeypatch, cli, {"Address": "192.168.1.9"})
-    monkeypatch.setattr(
-        cli.system,
-        "prompt_yes_no",
-        lambda q, d=False: q.startswith(("Home host", "Write")) or d,
+    # homeserver uses jump=oracle:2223
+    text = add_newbox_as_home_host(
+        tmp_path, monkeypatch, fake_bw, {"Address": "192.168.1.9"}
     )
-    monkeypatch.setattr(machine, "ssh_login_test", lambda alias: True)
-    monkeypatch.setattr(machine, "add_known_host", lambda *a: 0)
-    machine.cmd_ssh_add("newbox")
-    assert "jump=oracle:2224" in note_text(store)
+    assert "jump=oracle:2224" in text

@@ -38,24 +38,24 @@ def match_prefix(shell: str, line: str) -> str:
     return result.stdout
 
 
+LITERAL_PREFIX_CASES = [
+    ("git git status", "git status"),
+    ("git remote git remote -v", "git remote -v"),
+    ("in the in the command", "in the command"),
+    ("git git git git status", "git git status"),
+    ("  git\tgit  status  ", "git  status  "),
+    ("git remote\tgit  remote   -v", "git  remote   -v"),
+    ("git git", "git"),
+    ("git status", ""),
+    ("echo git git status", ""),
+    ("gi git status", ""),
+    ("", ""),
+    ("   ", ""),
+]
+
+
 @pytest.mark.parametrize("shell", SHELLS)
-@pytest.mark.parametrize(
-    ("line", "expected"),
-    [
-        ("git git status", "git status"),
-        ("git remote git remote -v", "git remote -v"),
-        ("in the in the command", "in the command"),
-        ("git git git git status", "git git status"),
-        ("  git\tgit  status  ", "git  status  "),
-        ("git remote\tgit  remote   -v", "git  remote   -v"),
-        ("git git", "git"),
-        ("git status", ""),
-        ("echo git git status", ""),
-        ("gi git status", ""),
-        ("", ""),
-        ("   ", ""),
-    ],
-)
+@pytest.mark.parametrize(("line", "expected"), LITERAL_PREFIX_CASES)
 def test_literal_prefix(shell: str, line: str, expected: str):
     assert match_prefix(shell, line) == expected
 
@@ -265,20 +265,32 @@ def test_zsh_suggestion_can_be_edited(zsh_session):
     ]
 
 
-def test_zsh_success_and_cancellation(zsh_session):
-    session = zsh_session
+def _run_clean_commands(session) -> None:
     session.send("true true argument\r")
     session.until("READY:0 ")
     session.send("probe clean\r")
     session.until("READY:0 ")
-    assert session.calls.read_text().splitlines() == ["clean"]
-    session.send("probe probe argument\r")
+
+
+def _cancel_suggestion(session, command: str, suggestion: str) -> None:
+    session.send(command + "\r")
     session.until("READY:7 ")
-    session.until("probe argument")
+    session.until(suggestion)
     session.send("\x03")
     session.until("\x1b[?2004h")
+
+
+def _run_after_cancel(session) -> None:
     session.send("probe after-cancel\r")
     session.until("READY:0 ")
+
+
+def test_zsh_success_and_cancellation(zsh_session):
+    session = zsh_session
+    _run_clean_commands(session)
+    assert session.calls.read_text().splitlines() == ["clean"]
+    _cancel_suggestion(session, "probe probe argument", "probe argument")
+    _run_after_cancel(session)
     assert session.calls.read_text().splitlines() == [
         "clean",
         "probe argument",
@@ -314,22 +326,14 @@ def test_bash_offers_without_executing(
 
 def test_bash_success_edit_and_cancel(bash_session):
     session = bash_session
-    session.send("true true argument\r")
-    session.until("READY:0 ")
-    session.send("probe clean\r")
-    session.until("READY:0 ")
+    _run_clean_commands(session)
     session.send("probe probe argument\r")
     session.until("READY:7 ")
     session.until("probe argument")
     session.send("-edited\r")
     session.until("READY:0 ")
-    session.send("probe probe cancelled\r")
-    session.until("READY:7 ")
-    session.until("probe cancelled")
-    session.send("\x03")
-    session.until("\x1b[?2004h")
-    session.send("probe after-cancel\r")
-    session.until("READY:0 ")
+    _cancel_suggestion(session, "probe probe cancelled", "probe cancelled")
+    _run_after_cancel(session)
     assert session.calls.read_text().splitlines() == [
         "clean",
         "probe argument",

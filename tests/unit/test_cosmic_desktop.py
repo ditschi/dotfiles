@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import configparser
-import os
-import subprocess
 
+from gpg_helpers import fingerprints
 from package_sets import ANSIBLE, REPO
 
 KEY = ANSIBLE / "roles/cosmic_desktop/files/cosmic-epoch.asc"
@@ -14,19 +13,7 @@ UNITS = REPO / "home/cosmic/.config/systemd/user"
 
 
 def test_pinned_key_has_the_ppa_fingerprint(tmp_path):
-    result = subprocess.run(
-        ["gpg", "--show-keys", "--with-colons", str(KEY)],
-        env={**os.environ, "GNUPGHOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    fingerprints = [
-        line.split(":")[9]
-        for line in result.stdout.splitlines()
-        if line.startswith("fpr:")
-    ]
-    assert fingerprints == [FINGERPRINT]
+    assert fingerprints(KEY, tmp_path) == [FINGERPRINT]
 
 
 def _unit(path):

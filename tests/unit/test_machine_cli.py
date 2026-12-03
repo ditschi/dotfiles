@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from machine_loader import load_machine_module
+from machine_loader import fake_checkout, load_machine_module
 from package_sets import REPO
 
 MACHINE = REPO / "machine_cli/machine"
@@ -102,14 +102,6 @@ def test_symlinked_entry_point_finds_the_checkout(tmp_path):
     assert "cannot find dotfiles repository" not in result.stderr
 
 
-def _fake_checkout(path: Path) -> Path:
-    (path / ".git").mkdir(parents=True)
-    (path / "home").mkdir()
-    (path / "machine_cli").mkdir()
-    (path / "machine_cli/machine").write_text("#!/bin/sh\n")
-    return path
-
-
 def _link_machine(home: Path, target: Path) -> Path:
     link = home / ".local/bin/machine"
     link.parent.mkdir(parents=True, exist_ok=True)
@@ -133,8 +125,8 @@ def _files(root: Path) -> set[Path]:
 
 def test_repo_prints_the_linked_checkout_only(tmp_path):
     home = tmp_path / "home"
-    live = _fake_checkout(tmp_path / "src/dotfiles")
-    stale = _fake_checkout(home / "dotfiles")
+    live = fake_checkout(tmp_path / "src/dotfiles")
+    stale = fake_checkout(home / "dotfiles")
     _link_machine(home, live / "machine_cli/machine")
     before = _files(tmp_path)
 
@@ -176,8 +168,8 @@ def test_detect_repo_prefers_the_link_over_a_stale_default(tmp_path, monkeypatch
     import machine_cli.system as system
 
     home = tmp_path / "home"
-    live = _fake_checkout(tmp_path / "src/dotfiles")
-    _fake_checkout(home / "dotfiles")
+    live = fake_checkout(tmp_path / "src/dotfiles")
+    fake_checkout(home / "dotfiles")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("DOTFILES_REPO", raising=False)
     # a copy of machine outside any checkout

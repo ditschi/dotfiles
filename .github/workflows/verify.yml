@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install test deps
         run: |
           pip install -r tests/requirements.txt
@@ -59,7 +59,7 @@ jobs:
           fetch-depth: 0 # delta and the component check compare against the merge base
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install uv
         run: pip install uv==0.13.5
       - name: Cache ai-health and its tree-sitter grammars
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install ansible-lint
         run: |
           pip install -r tests/requirements.txt
@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Run all hooks
         env:
           SKIP: aihealth-delta # the code-health job gates the delta against the merge base
@@ -136,7 +136,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install test deps
         run: pip install -r tests/requirements.txt
       - name: Docker host smoke
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install test deps
         run: pip install -r tests/requirements.txt
       - name: Clean install from tests/hosts/ci-container.yml
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install test deps
         run: pip install -r tests/requirements.txt
       - name: Pi Zero apt + versioned host YAML ansible install
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install test deps
         run: pip install -r tests/requirements.txt
       - name: Private desktop apt + versioned host config (L13 Yoga mirror)
@@ -197,7 +197,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install test deps
         run: |
           pip install -r tests/requirements.txt

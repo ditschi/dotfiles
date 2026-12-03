@@ -1,5 +1,7 @@
 """Unattended update run by the background job (`machine update --auto`)."""
 
+# aihealth: disable=primitive_obsession -- git revisions and update states are plain strings
+
 from __future__ import annotations
 
 import contextlib
@@ -7,12 +9,23 @@ import fcntl
 import json
 import subprocess
 import types
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional
 
 from . import events, system
 from .core import log, warn
 from .local_changes import classify_paths
+
+
+@dataclass
+class _AutoRun:
+    """What a revert of an automatic update needs to know about the run."""
+
+    previous: str
+    target: str
+    timer: events.Timer
+    local: str = ""
 
 
 class AutoUpdateMixin:
@@ -122,7 +135,8 @@ class AutoUpdateMixin:
         else:
             failure, code = self._auto_steps(steps)
         if failure:
-            return self._revert_auto(previous, target, failure, code, timer, local)
+            run = _AutoRun(previous, target, timer, local)
+            return self._revert_auto(run, failure, code)
         if local:
             self.stash_drop(local)
 
@@ -216,19 +230,12 @@ class AutoUpdateMixin:
             "" if result.returncode == 0 else (result.stdout.strip() or "zsh unhealthy")
         )
 
-    def _revert_auto(
-        self,
-        previous: str,
-        target: str,
-        reason: str,
-        code: str,
-        timer: events.Timer,
-        local: str = "",
-    ) -> int:
+    def _revert_auto(self, run: _AutoRun, reason: str, code: str) -> int:
+        previous, target, local = run.previous, run.target, run.local
         warn(f"automatic update failed ({reason}); reverting to {previous[:8]}")
         self._git("reset", "--hard", previous)
         restored = not local or self.stash_apply(local)
-        self.event("update-auto", "reverted", code, timer.seconds())
+        self.event("update-auto", "reverted", code, run.timer.seconds())
         self._dotfiles_apply_quiet()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.update_failure_file.write_text(reason + "\n", encoding="utf-8")

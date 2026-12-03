@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 
+from host_profile_env import point_machine_at
 from machine_loader import load_machine_module
 from package_sets import REPO
 
@@ -38,15 +39,7 @@ def git_out(*args: str, cwd: Path) -> str:
 def base_env(tmp_path: Path, monkeypatch, repo: Path) -> Path:
     home = tmp_path / "home"
     home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("DOTFILES_REPO", str(repo))
-    monkeypatch.setenv(
-        "MACHINE_APPLIED_HOST_FILE", str(home / ".config/machine/profile.yml")
-    )
-    monkeypatch.setenv(
-        "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
-    )
-    monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
+    point_machine_at(monkeypatch, home, repo)
     for var in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{var}_NAME", "Test")
         monkeypatch.setenv(f"GIT_{var}_EMAIL", "test@example.com")
@@ -88,6 +81,14 @@ def run_auto_update(machine) -> int:
 def make_conflict(repo: Path, other: Path) -> None:
     push_change(other, "home/dot_placeholder", "remote\n")
     (repo / "home/dot_placeholder").write_text("local\n")
+
+
+def make_overlapping_change(repo: Path, other: Path) -> None:
+    """Remote edits line 1 of home/dot_lines, the checkout edits line 5: they merge cleanly."""
+    push_change(other, "home/dot_lines", "a\nb\nc\nd\ne\n")
+    git_out("pull", "-q", "--ff-only", cwd=repo)
+    push_change(other, "home/dot_lines", "A\nb\nc\nd\ne\n")
+    (repo / "home/dot_lines").write_text("a\nb\nc\nd\nE\n")
 
 
 def read_events(machine) -> list[dict]:

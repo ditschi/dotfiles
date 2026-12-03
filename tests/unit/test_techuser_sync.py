@@ -135,11 +135,18 @@ def test_az_login_missing_records_attention_and_clears(
     assert [i.kind for i in machine.attention_items()] == []
 
 
-def test_unknown_secret_does_not_ask_for_a_login(tmp_path, monkeypatch, fake_bw, az):
+def _sync_failing_az(tmp_path, monkeypatch, fake_bw, error):
+    """Run the sync with one old login item while az fails with `error`."""
     machine, _home, store = work_client(tmp_path, monkeypatch, fake_bw)
     put_login(store, USER_A, "old")
-    monkeypatch.setenv("FAKE_AZ_ERROR", "(SecretNotFound) A secret with name ...")
+    monkeypatch.setenv("FAKE_AZ_ERROR", error)
     machine.sync_techuser_passwords()
+    return machine
+
+
+def test_unknown_secret_does_not_ask_for_a_login(tmp_path, monkeypatch, fake_bw, az):
+    error = "(SecretNotFound) A secret with name ..."
+    machine = _sync_failing_az(tmp_path, monkeypatch, fake_bw, error)
     assert not machine.azure_notice_path.exists()
 
 
@@ -151,18 +158,13 @@ def test_unknown_secret_does_not_ask_for_a_login(tmp_path, monkeypatch, fake_bw,
     ],
 )
 def test_firewalled_vault_needs_attention(tmp_path, monkeypatch, fake_bw, az, error):
-    machine, _home, store = work_client(tmp_path, monkeypatch, fake_bw)
-    put_login(store, USER_A, "old")
-    monkeypatch.setenv("FAKE_AZ_ERROR", error)
-    machine.sync_techuser_passwords()
+    machine = _sync_failing_az(tmp_path, monkeypatch, fake_bw, error)
     assert machine.azure_notice_path.exists()
 
 
 def test_forbidden_secret_does_not_ask_for_a_login(tmp_path, monkeypatch, fake_bw, az):
-    machine, _home, store = work_client(tmp_path, monkeypatch, fake_bw)
-    put_login(store, USER_A, "old")
-    monkeypatch.setenv("FAKE_AZ_ERROR", "(Forbidden) The user is not allowed ...")
-    machine.sync_techuser_passwords()
+    error = "(Forbidden) The user is not allowed ..."
+    machine = _sync_failing_az(tmp_path, monkeypatch, fake_bw, error)
     assert not machine.azure_notice_path.exists()
 
 

@@ -5,11 +5,13 @@ Ported from ditschi/helpers-and-automation (Yoga L13 Thinkpad).
 Device nodes are resolved by name so /dev/input/eventN renumbering is fine.
 """
 
+# aihealth: disable=primitive_obsession -- device paths, log lines and the debug flag are plain values
+
 from __future__ import annotations
 
 import argparse
 import time
-from typing import Callable, Optional
+from typing import Callable, Iterator, NoReturn, Optional
 
 from evdev import InputDevice, ecodes, list_devices
 import psutil
@@ -69,18 +71,22 @@ def is_touchscreen(dev: InputDevice) -> bool:
     return any(h in lower for h in TOUCH_NAME_HINTS)
 
 
-def find_device(
-    matches: Callable[[InputDevice], bool], prefer_wacom: bool = True
-) -> Optional[InputDevice]:
-    candidates: list[InputDevice] = []
+def _matching_devices(
+    matches: Callable[[InputDevice], bool],
+) -> Iterator[InputDevice]:
     for path in list_devices():
         try:
             dev = InputDevice(path)
         except OSError:
             continue
-        if not matches(dev):
-            continue
-        candidates.append(dev)
+        if matches(dev):
+            yield dev
+
+
+def find_device(
+    matches: Callable[[InputDevice], bool], prefer_wacom: bool = True
+) -> Optional[InputDevice]:
+    candidates = list(_matching_devices(matches))
     if not candidates:
         return None
     if prefer_wacom:
@@ -93,12 +99,9 @@ def find_device(
 def find_evtest_pid(device_path: str) -> Optional[int]:
     for proc in psutil.process_iter(["pid", "cmdline"]):
         cmdline = proc.info.get("cmdline") or []
-        if (
-            len(cmdline) >= 3
-            and cmdline[0] == "evtest"
-            and "--grab" in cmdline
-            and device_path in cmdline
-        ):
+        if len(cmdline) < 3 or cmdline[0] != "evtest":
+            continue
+        if "--grab" in cmdline and device_path in cmdline:
             return int(proc.info["pid"])
     return None
 
@@ -164,7 +167,7 @@ def resolve_devices(debug: bool = False) -> tuple[InputDevice, str]:
     return stylus, touch.path
 
 
-def main() -> int:
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Disable touchscreen while stylus is in proximity"
     )
@@ -179,23 +182,27 @@ def main() -> int:
         action="store_true",
         help="Resolve devices and exit (for ansible/CI checks)",
     )
-    args = parser.parse_args()
+    return parser.parse_args()
 
+
+def _resolve_until_found(
+    args: argparse.Namespace,
+) -> Optional[tuple[InputDevice, str]]:
+    """Retry every 30 s; None when --once-resolve gives up after the first failure."""
     while True:
         try:
-            stylus, touch_path = resolve_devices(debug=args.debug)
-            break
+            return resolve_devices(debug=args.debug)
         except RuntimeError as exc:
             log(str(exc))
             if args.once_resolve:
-                return 1
+                return None
             log("Retrying device resolve in 30s…")
             time.sleep(30)
 
-    if args.once_resolve:
-        log(f"OK stylus={stylus.name} touch={touch_path}")
-        return 0
 
+def _watch(devices: tuple[InputDevice, str], args: argparse.Namespace) -> NoReturn:
+    """Grab the touchscreen while the stylus is close; devices: (stylus, touch path)."""
+    stylus, touch_path = devices
     while True:
         if args.test_proximity:
             log(f"Stylus close: {stylus_close(stylus)}")
@@ -208,6 +215,20 @@ def main() -> int:
             if not stylus_close(stylus):
                 enable_touch(touch_path, debug=args.debug)
         time.sleep(0.05)
+
+
+def main() -> int:
+    args = _parse_args()
+    resolved = _resolve_until_found(args)
+    if resolved is None:
+        return 1
+    stylus, touch_path = resolved
+
+    if args.once_resolve:
+        log(f"OK stylus={stylus.name} touch={touch_path}")
+        return 0
+
+    _watch(resolved, args)
 
 
 if __name__ == "__main__":

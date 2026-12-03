@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from host_profile_env import home_env
 from machine_loader import load_machine_module
 from package_sets import REPO
 
@@ -223,20 +224,7 @@ def test_unreadable_filesystem_is_skipped():
 @pytest.fixture
 def disk_machine(tmp_path, monkeypatch):
     """A Machine with the VM mountinfo; `sizes` maps a mount point to (total, free)."""
-    repo = tmp_path / "dotfiles"
-    (repo / "home").mkdir(parents=True)
-    (repo / ".git").mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("DOTFILES_REPO", str(repo))
-    monkeypatch.setenv(
-        "MACHINE_APPLIED_HOST_FILE", str(home / ".local/share/machine/applied-host.yml")
-    )
-    monkeypatch.setenv(
-        "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
-    )
-    monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
+    home_env(tmp_path, monkeypatch)
     info = tmp_path / "mountinfo"
     info.write_text(VM, encoding="utf-8")
     monkeypatch.setenv("MACHINE_MOUNTINFO", str(info))

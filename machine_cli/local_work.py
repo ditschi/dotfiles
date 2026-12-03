@@ -4,6 +4,8 @@ Every stash entry this module creates is named `machine update <date>: <why>` an
 recorded in the update state, so it is either re-applied completely or shown by
 `machine attention` until the user restores or drops it."""
 
+# aihealth: disable=primitive_obsession -- git revisions, paths and stash entries are plain strings and lists
+
 from __future__ import annotations
 
 import subprocess
@@ -15,6 +17,21 @@ from .core import log, warn
 
 UNCOMMITTED_CONFLICT = "uncommitted local changes conflict with the incoming ones"
 STASH_PREFIX = "machine update"
+
+
+def _split_stash_line(line: str) -> tuple[str, str, str]:
+    ref, sha, message = (line.split("\0") + ["", ""])[:3]
+    return ref, sha, message
+
+
+def _replay_tip(output: str) -> str:
+    """The new tip `git replay --ref-action=print` reports (the last `update` line)."""
+    tip = ""
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "update":
+            tip = parts[2]
+    return tip
 
 
 class LocalWorkMixin:
@@ -56,6 +73,12 @@ class LocalWorkMixin:
         local = (self._git("stash", "create").stdout or "").strip()
         if not local:
             return sorted(conflicts | set(tracked))
+        return sorted(conflicts | self._merge_tree_conflicts(target, local, tracked))
+
+    def _merge_tree_conflicts(
+        self, target: str, local: str, tracked: list[str]
+    ) -> set[str]:
+        """The tracked paths that do not merge cleanly: `local` merged onto `target`."""
         result = self._git(
             "merge-tree",
             "--write-tree",
@@ -66,11 +89,11 @@ class LocalWorkMixin:
             local,
         )
         if result.returncode == 0:
-            return sorted(conflicts)
+            return set()
         names = set((result.stdout or "").splitlines()[1:]) & set(tracked)
         if result.returncode != 1 or not names:
             names = set(tracked)  # unknown failure or old git: count every overlap
-        return sorted(conflicts | names)
+        return names
 
     # --- named stash entries ---------------------------------------------
 
@@ -88,6 +111,17 @@ class LocalWorkMixin:
         """`git stash list` shows `On <branch>: <message>`; ours start with STASH_PREFIX."""
         return message.partition(": ")[2].startswith(STASH_PREFIX + " ")
 
+    def _listed_stash_entries(self, recorded: list[str]) -> list[tuple[str, str, str]]:
+        result = self._git("stash", "list", "--format=%gd%x00%H%x00%gs")
+        listed = (
+            _split_stash_line(line) for line in (result.stdout or "").splitlines()
+        )
+        return [
+            entry
+            for entry in listed
+            if entry[1] in recorded or self.is_machine_stash(entry[2])
+        ]
+
     def stash_entries(self) -> list[tuple[str, str, str]]:
         """(ref, sha, message) of the stash entries `machine` made that still exist.
 
@@ -96,12 +130,7 @@ class LocalWorkMixin:
         recorded = [
             entry for entry in self.read_update_state()["stash"].split(",") if entry
         ]
-        result = self._git("stash", "list", "--format=%gd%x00%H%x00%gs")
-        entries = []
-        for line in (result.stdout or "").splitlines():
-            ref, sha, message = (line.split("\0") + ["", ""])[:3]
-            if sha in recorded or self.is_machine_stash(message):
-                entries.append((ref, sha, message))
+        entries = self._listed_stash_entries(recorded)
         existing = {sha for _ref, sha, _message in entries}
         for sha in recorded:
             if sha not in existing:  # dropped or popped by hand
@@ -116,7 +145,9 @@ class LocalWorkMixin:
         before = self._rev("refs/stash")
         result = self._git(*command)
         sha = self._rev("refs/stash")
-        if result.returncode != 0 or not sha or sha == before:
+        if result.returncode != 0:
+            return ""
+        if not sha or sha == before:
             return ""
         self._record_stash(sha, add=True)
         return sha
@@ -175,8 +206,7 @@ class LocalWorkMixin:
             return True
         warn("local changes did not apply on the new revision; going back")
         self._git("reset", "--hard", previous)
-        if not self.stash_apply(sha):
-            warn(f"local changes kept in the stash entry {self._stash_ref(sha)}")
+        self._apply_or_warn(sha)
         return False
 
     # --- diverged history -------------------------------------------------
@@ -211,28 +241,45 @@ class LocalWorkMixin:
         ).split()
         if not local:
             return "", []
+        reason = self._local_commit_blocker(upstream, local[0])
+        if reason:
+            return reason, []
+        reason, tip = self._trial_rebase_tip(upstream, branch)
+        if reason:
+            return reason, []
+        conflicts = self._uncommitted_conflicts(tip)
+        if conflicts:
+            return UNCOMMITTED_CONFLICT, conflicts
+        return "", []
+
+    def _local_commit_blocker(self, upstream: str, first: str) -> str:
+        """Why the local commits (the first one is `first`) must stay, or ''."""
         if (
             self._git("rev-list", "--merges", f"{upstream}..HEAD").stdout or ""
         ).strip():
-            return "the local commits contain a merge commit", []
-        remote = self._git("branch", "-r", "--contains", local[0])
+            return "the local commits contain a merge commit"
+        remote = self._git("branch", "-r", "--contains", first)
         if (remote.stdout or "").strip():
-            return "a local commit is already on a remote branch", []
+            return "a local commit is already on a remote branch"
         signing = self._git("config", "--type=bool", "--get", "commit.gpgsign")
         if (signing.stdout or "").strip() == "true":
-            return "commit signing is on", []
+            return "commit signing is on"
+        return ""
+
+    def _trial_rebase_tip(self, upstream: str, branch: str) -> tuple[str, str]:
+        """(reason, "") when the trial rebase fails, else ("", the new tip)."""
         replay = self._git(
             "replay", "--ref-action=print", "--onto", upstream, f"{upstream}..{branch}"
         )
         if replay.returncode != 0:
-            return "the local commits conflict with the incoming ones", []
-        tip = ""
-        for line in (replay.stdout or "").splitlines():
-            parts = line.split()
-            if len(parts) >= 3 and parts[0] == "update":
-                tip = parts[2]
+            return "the local commits conflict with the incoming ones", ""
+        tip = _replay_tip(replay.stdout or "")
         if not tip:
-            return "the trial rebase did not finish", []
+            return "the trial rebase did not finish", ""
+        return "", tip
+
+    def _uncommitted_conflicts(self, tip: str) -> list[str]:
+        """Uncommitted files that conflict with the rebased commits (`tip`)."""
         overlap = sorted(
             set(self.local_changes())
             & set(
@@ -241,10 +288,14 @@ class LocalWorkMixin:
                 ).splitlines()
             )
         )
-        conflicts = self.trial_conflicts(tip, overlap, set()) if overlap else []
-        if conflicts:
-            return UNCOMMITTED_CONFLICT, conflicts
-        return "", []
+        return self.trial_conflicts(tip, overlap, set()) if overlap else []
+
+    def _apply_or_warn(self, sha: str) -> bool:
+        """Re-apply the stash entry `sha` (none for ''); warn where it stays if it fails."""
+        if sha and not self.stash_apply(sha):
+            warn(f"local changes kept in the stash entry {self._stash_ref(sha)}")
+            return False
+        return True
 
     def rebase_keeping_local(self, upstream: str) -> bool:
         """Rebase the local commits onto `upstream`, keeping uncommitted changes."""
@@ -258,11 +309,9 @@ class LocalWorkMixin:
         if rebased.returncode != 0:
             self._git("rebase", "--abort")
             self._git("reset", "--hard", previous)
-            if sha and not self.stash_apply(sha):
-                warn(f"local changes kept in the stash entry {self._stash_ref(sha)}")
+            self._apply_or_warn(sha)
             return False
-        if sha and not self.stash_apply(sha):
-            warn(f"local changes kept in the stash entry {self._stash_ref(sha)}")
+        if not self._apply_or_warn(sha):
             return False
         log(f"rebased the local commits onto {upstream}")
         return True

@@ -31,6 +31,7 @@
 
 - [x] 3.8 Cut `scripts/aihealth` back to the pin (hooks, CI and nox pass `--config` per component themselves) and drop the cosmetic type aliases in `scripts/aihealth_components.py`; verify the hooks fail and pass on scratch changes and `scripts/aihealth scan scripts/aihealth_components.py --config .aihealth.toml` shows no finding
 - [x] 3.9 Install `obra/superpowers@systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `mattpocock/skills@writing-for-agents` and `github/awesome-copilot@github-actions-hardening` project-locally; verify their SKILL.md match the reviewed copies
+- [x] 3.10 Raise the pin to v0.7.2 (`1c233dd`; owner request relayed 2026-11-29) in its own commit and re-measure; merge `.aihealth-tests.toml` into `.aihealth.toml` with an `[[overrides]]` table for `tests/*`, drop the second delta and scan from the hook, CI and nox, and update the docs; verify per-file scores are unchanged, `pytest tests/unit/test_aihealth_config.py tests/unit/test_aihealth_components.py -q`, and `pre-commit run --all-files`
 
 ## 4. ruff
 
@@ -45,7 +46,7 @@
 
 - [x] 5.1 Land the running refactorings (`machine_cli/updates.py`, `machine_cli/commands.py`, shell scripts, Ansible task files), each reviewed and committed per file with its tests green; verify per file with its tests and `scripts/aihealth delta`
 - [x] 5.2 Present the ai-health hotspots (strict) to the owner and get approval for the further refactorings (owner decision 2026-11-27: all 61 files with findings, in pull requests of about ten files ordered by change frequency; each PR gets an independent review and is merged once CI is green)
-- [ ] 5.3 Refactor the approved files toward 10, ordered by change frequency, one file or topic per commit; verify per file with its tests and `scripts/aihealth delta`, until every component scores at least 9.5
+- [ ] 5.3 Refactor the approved files toward 10, ordered by change frequency, one file or topic per commit (batches 1-3 in their own pull requests, the remaining 41 files in one pull request, owner decision 2026-12-02); verify per file with its tests and `scripts/aihealth delta`, until every component scores at least 9.5
 
 ## 6. Removal of the own checker
 

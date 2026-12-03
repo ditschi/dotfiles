@@ -3,6 +3,8 @@
 The role `homelab_node` does the work and records what is still missing in a status
 file; `machine attention` reads only that file (no root, no network)."""
 
+# aihealth: disable=primitive_obsession -- settings, status texts and Bitwarden fields are plain strings and dicts
+
 from __future__ import annotations
 
 import json
@@ -25,22 +27,31 @@ PERSONAL_KEY_HOST = "key"
 _HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 
 
+def _host_problems(host: str) -> List[str]:
+    if host == PERSONAL_KEY_HOST or not _HOST_NAME.match(host):
+        return [
+            f"homelab.host {host!r} is not a valid homelab host name"
+            + (" (homelab-age-key is the personal key)" if host == "key" else "")
+        ]
+    return []
+
+
+def _deploy_user(block: Mapping[str, object], login_user: str) -> str:
+    user = str(block.get("user") or "").strip()
+    if not user:  # empty for a remote run without homelab.user: the role decides
+        user = ROOT_DEFAULT_USER if login_user == "root" else login_user
+    return user
+
+
 def resolve_settings(
     block: Mapping[str, object], hostname: str, login_user: str
 ) -> Dict[str, object]:
     """Effective settings of the `homelab` block of the host config.
 
     `problems` lists why the role must not set anything up (empty when it may)."""
-    problems: List[str] = []
     host = str(block.get("host") or hostname.lower()).strip()
-    if host == PERSONAL_KEY_HOST or not _HOST_NAME.match(host):
-        problems.append(
-            f"homelab.host {host!r} is not a valid homelab host name"
-            + (" (homelab-age-key is the personal key)" if host == "key" else "")
-        )
-    user = str(block.get("user") or "").strip()
-    if not user:  # empty for a remote run without homelab.user: the role decides
-        user = ROOT_DEFAULT_USER if login_user == "root" else login_user
+    problems = _host_problems(host)
+    user = _deploy_user(block, login_user)
     if user == "root":
         problems.append("homelab.user is root; the deploy user must not be root")
     clone = str(block.get("clone") or DEFAULT_CLONE).rstrip("/") or DEFAULT_CLONE
@@ -58,13 +69,20 @@ def age_item_name(host: str) -> str:
     return f"homelab-age-{host}"
 
 
+def _private_key_field_value(field: Mapping[str, object]) -> str:
+    """The value of a field named `private_key`, or ''."""
+    if (field.get("name") or "").strip() != "private_key":
+        return ""
+    return str(field["value"]).strip() if field.get("value") else ""
+
+
 def age_private_key(item: Optional[Mapping[str, object]]) -> str:
     """The hidden field `private_key` of the item, or ''."""
-    for field in (item or {}).get("fields") or []:
-        if (field.get("name") or "").strip() == "private_key" and field.get("value"):
-            value = str(field["value"]).strip()
-            if value.startswith("AGE-SECRET-KEY-"):
-                return value
+    fields = (item or {}).get("fields")
+    for field in fields or []:
+        value = _private_key_field_value(field)
+        if value.startswith("AGE-SECRET-KEY-"):
+            return value
     return ""
 
 
@@ -130,9 +148,17 @@ def status_problems(status: Mapping[str, object]) -> List[str]:
 
 
 def _status_texts(status: Mapping[str, object]) -> List[str]:
-    out: List[str] = []
     user = status.get("user") or "the deploy user"
     host = status.get("host") or "?"
+    return [
+        *_key_texts(status, user, host),
+        *_clone_texts(status),
+        *_tool_texts(status, user),
+    ]
+
+
+def _key_texts(status: Mapping[str, object], user: object, host: object) -> List[str]:
+    out: List[str] = []
     for name in status.get("missing_key_files") or []:
         out.append(
             f"homelab: machine/ssh_keys/{name} is missing; not in authorized_keys"
@@ -153,21 +179,30 @@ def _status_texts(status: Mapping[str, object]) -> List[str]:
             f"homelab: ~{user}/.config/sops/age/keys.txt holds another key than "
             f"'{age_item_name(str(host))}'; kept as it is"
         )
+    return out
+
+
+def _clone_texts(status: Mapping[str, object]) -> List[str]:
     clone = status.get("clone") or DEFAULT_CLONE
     state = status.get("clone_state")
     if state == "not-a-repo":
-        out.append(f"homelab: {clone} is not a git checkout")
-    elif state == "clone-failed":
-        out.append(
+        return [f"homelab: {clone} is not a git checkout"]
+    if state == "clone-failed":
+        return [
             f"homelab: git clone into {clone} failed: "
             f"{status.get('clone_error') or 'see the last machine apply'}"
-        )
-    elif state == "waiting-for-deploy-key":
-        out.append(
+        ]
+    if state == "waiting-for-deploy-key":
+        return [
             "homelab: GitHub does not accept the deploy key yet; add it under "
             "github.com/ditschi/homelab → Settings → Deploy keys (write access off): "
             f"{status.get('deploy_public_key') or '?'}"
-        )
+        ]
+    return []
+
+
+def _tool_texts(status: Mapping[str, object], user: object) -> List[str]:
+    out: List[str] = []
     sops_version = str(status.get("sops_version") or "")
     if SOPS_VERSION not in sops_version:
         found = status.get("sops_path") or "no sops"

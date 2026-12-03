@@ -6,7 +6,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import system
 from .core import log, warn
@@ -139,32 +139,63 @@ def parse_mountinfo(text: str) -> List[Mount]:
     return mounts
 
 
+def _is_watchable(mount: Mount, limits: Dict[str, Limit]) -> bool:
+    if mount.read_only:
+        return False
+    return mount.fstype in WATCHED_TYPES or mount.path in limits
+
+
+def _replaces(mount: Mount, current: Mount, limits: Dict[str, Limit]) -> bool:
+    """Whether `mount` is the better pick of its device than `current`."""
+    if current.path in limits:
+        return False
+    if mount.path in limits:
+        return True
+    return (len(mount.path), mount.path) < (len(current.path), current.path)
+
+
+def _ignored_devices(mounts: Sequence[Mount], limits: Dict[str, Limit]) -> Set[str]:
+    return {
+        mount.device
+        for mount in mounts
+        if mount.path in limits and limits[mount.path].ignore
+    }
+
+
 def watched_mounts(mounts: Sequence[Mount], limits: Dict[str, Limit]) -> List[Mount]:
     """One read-write mount per device: the listed types, plus mount points named
     in `disk_space`. A named mount point wins over the shortest one of its device."""
     by_device: Dict[str, Mount] = {}
     for mount in mounts:
-        if mount.read_only:
-            continue
-        named = mount.path in limits
-        if mount.fstype not in WATCHED_TYPES and not named:
+        if not _is_watchable(mount, limits):
             continue
         current = by_device.get(mount.device)
-        if current is None:
+        if current is None or _replaces(mount, current, limits):
             by_device[mount.device] = mount
-        elif current.path not in limits and (
-            named or (len(mount.path), mount.path) < (len(current.path), current.path)
-        ):
-            by_device[mount.device] = mount
-    ignored = {
-        mount.device
-        for mount in mounts
-        if mount.path in limits and limits[mount.path].ignore
-    }
+    ignored = _ignored_devices(mounts, limits)
     return sorted(
         (m for m in by_device.values() if m.device not in ignored),
         key=lambda m: m.path,
     )
+
+
+def _has_thresholds(limit: Optional[Limit]) -> bool:
+    if not limit:
+        return False
+    return limit.min_free is not None or limit.min_free_percent is not None
+
+
+def _space_is_low(free: int, free_percent: float, limit: Optional[Limit]) -> bool:
+    if limit and _has_thresholds(limit):
+        # thresholds of the host config replace both defaults
+        return all(
+            below
+            for below in (
+                limit.min_free is None or free < limit.min_free,
+                limit.min_free_percent is None or free_percent < limit.min_free_percent,
+            )
+        )
+    return free_percent < DEFAULT_MIN_FREE_PERCENT and free < DEFAULT_MIN_FREE
 
 
 def check_mount(
@@ -183,18 +214,7 @@ def check_mount(
     free = st.f_bavail * st.f_frsize
     used = (st.f_blocks - st.f_bfree) * st.f_frsize
     used_percent = -(-100 * used // (used + free)) if used + free else 100
-    free_percent = 100.0 * free / total
-    if limit and (limit.min_free is not None or limit.min_free_percent is not None):
-        # thresholds of the host config replace both defaults
-        space_low = all(
-            below
-            for below in (
-                limit.min_free is None or free < limit.min_free,
-                limit.min_free_percent is None or free_percent < limit.min_free_percent,
-            )
-        )
-    else:
-        space_low = free_percent < DEFAULT_MIN_FREE_PERCENT and free < DEFAULT_MIN_FREE
+    space_low = _space_is_low(free, 100.0 * free / total, limit)
     inodes_free = 100.0 * st.f_favail / st.f_files if st.f_files > 0 else None
     inodes_low = inodes_free is not None and inodes_free < MIN_FREE_INODES_PERCENT
     if not space_low and not inodes_low:
@@ -223,6 +243,11 @@ def _device_of(path: Path) -> Optional[str]:
     return f"{os.major(st.st_dev)}:{os.minor(st.st_dev)}"
 
 
+def _warn_problems(problems: Sequence[str]) -> None:
+    for problem in problems:
+        warn(problem + " (the defaults apply)")
+
+
 @dataclass
 class SpaceUser:
     name: str
@@ -245,18 +270,16 @@ class DiskSpaceMixin:
         """The watched filesystems that are low right now."""
         limits, problems = parse_limits(self.applied_host()["disk_space"])
         if not quiet:
-            for problem in problems:
-                warn(problem + " (the defaults apply)")
+            _warn_problems(problems)
         try:
             text = self.mountinfo_path.read_text(encoding="utf-8")
         except OSError:
             return []
-        lows = []
-        for mount in watched_mounts(parse_mountinfo(text), limits):
-            low = check_mount(mount, limits.get(mount.path), type(self).statvfs)
-            if low:
-                lows.append(low)
-        return lows
+        return [
+            low
+            for mount in watched_mounts(parse_mountinfo(text), limits)
+            if (low := check_mount(mount, limits.get(mount.path), type(self).statvfs))
+        ]
 
     def record_disk_state(self, lows: Optional[Sequence[LowDisk]] = None) -> None:
         """Write the state the prompt reads; best effort, never fails a command."""
@@ -347,11 +370,8 @@ class DiskSpaceMixin:
         )
         print("\n".join((sort.stdout or "").splitlines()[-20:]))
 
-    def resolve_low_disk(self, low: LowDisk) -> int:
-        """Show the known space users on this filesystem and clean what the user picks."""
-        users = [u for u in self.space_users() if _device_of(u.path) == low.device]
-        if users:
-            print(f"Known space users on {low.path}:")
+    def _print_space_users(self, users: Sequence[SpaceUser]) -> Dict[str, SpaceUser]:
+        """List the users with their sizes; the ones with a cleanup, by label."""
         offered: Dict[str, SpaceUser] = {}
         for user in users:
             size = self._size(user.path)
@@ -359,16 +379,27 @@ class DiskSpaceMixin:
             print(f"  {label:40} {user.path}")
             if user.clean:
                 offered[label] = user
+        return offered
+
+    def _clean_offered(self, low: LowDisk, offered: Dict[str, SpaceUser]) -> None:
+        picked = system.choose_many(
+            "Clean up (none = nothing)",
+            {name: " ".join(user.clean or []) for name, user in offered.items()},
+            [],
+        )
+        for name in picked:
+            system.run(offered[name].clean or [], check=False)
+        if picked:
+            print(f"{low.path}: {format_size(self._free(low.path))} free now")
+
+    def resolve_low_disk(self, low: LowDisk) -> int:
+        """Show the known space users on this filesystem and clean what the user picks."""
+        users = [u for u in self.space_users() if _device_of(u.path) == low.device]
+        if users:
+            print(f"Known space users on {low.path}:")
+        offered = self._print_space_users(users)
         if offered:
-            picked = system.choose_many(
-                "Clean up (none = nothing)",
-                {name: " ".join(user.clean or []) for name, user in offered.items()},
-                [],
-            )
-            for name in picked:
-                system.run(offered[name].clean or [], check=False)
-            if picked:
-                print(f"{low.path}: {format_size(self._free(low.path))} free now")
+            self._clean_offered(low, offered)
         if system.prompt_yes_no(
             f"Show the biggest directories on {low.path} (du, slow)?", False
         ):

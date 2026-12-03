@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from machine_loader import load_machine_module
+from bw_machine_helpers import bw_home_env
+from machine_loader import offline_machine
 from package_sets import REPO
 
 MACHINE = REPO / "machine_cli/machine"
@@ -18,28 +18,9 @@ ITEM = f"ssh/home/hosts/{HOST}"
 
 def ssh_machine(tmp_path, monkeypatch, fake_bw, context="private", session=True):
     bw, store = fake_bw
-    repo = tmp_path / "dotfiles"
-    (repo / "home").mkdir(parents=True)
-    (repo / ".git").mkdir()
-    home = tmp_path / "home"
-    (home / ".ssh").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("DOTFILES_REPO", str(repo))
-    monkeypatch.setenv("PATH", f"{bw.parent}:{os.environ.get('PATH', '')}")
-    if session:
-        monkeypatch.setenv("BW_SESSION", "fake-session")
-    monkeypatch.setenv(
-        "MACHINE_APPLIED_HOST_FILE", str(home / ".config/machine/profile.yml")
-    )
-    monkeypatch.setenv(
-        "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
-    )
-    monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
-    cli = load_machine_module("machine_ssh", MACHINE)
-    monkeypatch.setattr(cli.system, "in_docker", lambda: False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: False)
-    monkeypatch.setattr(cli.system, "hostname_short", lambda: HOST)
-    machine = cli.Machine()
+    repo, home = bw_home_env(tmp_path, monkeypatch, bw, session)
+    (home / ".ssh").mkdir()
+    cli, machine = offline_machine(monkeypatch, "machine_ssh", MACHINE, HOST)
     machine.write_profile(context, "desktop", ["zsh-full", "ssh-host-key"], [])
     return cli, machine, home, repo, store
 

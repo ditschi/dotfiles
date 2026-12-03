@@ -8,6 +8,8 @@ the text: identical text is removed from the shared file silently, text under th
 same key with a different body is a conflict that is never overwritten silently.
 """
 
+# aihealth: disable=primitive_obsession -- keys, text bodies and lines are plain strings and lists
+
 from __future__ import annotations
 
 import argparse
@@ -48,10 +50,30 @@ class Chunk:
 
 
 @dataclass
+class OverrideFiles:
+    shared: Path  # the file in the repository
+    local: Path  # the host-local file next to the home directory
+    backup_dir: Path  # where both files are saved before a change
+
+
+@dataclass
 class Report:
     moved: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+
+
+def _managed_end(lines: list[str], index: int) -> Optional[int]:
+    """Index of the END line of the managed block that begins at `index`."""
+    end_marker = lines[index].strip().replace("BEGIN", "END", 1)
+    return next(
+        (
+            end
+            for end in range(index + 1, len(lines))
+            if lines[end].strip() == end_marker
+        ),
+        None,
+    )
 
 
 def managed_blocks(lines: list[str]) -> list[tuple[int, int]]:
@@ -60,12 +82,10 @@ def managed_blocks(lines: list[str]) -> list[tuple[int, int]]:
     index = 0
     while index < len(lines):
         if _MANAGED_BEGIN.search(lines[index]):
-            end_marker = lines[index].strip().replace("BEGIN", "END", 1)
-            for end in range(index + 1, len(lines)):
-                if lines[end].strip() == end_marker:
-                    blocks.append((index, end))
-                    index = end
-                    break
+            end = _managed_end(lines, index)
+            if end is not None:
+                blocks.append((index, end))
+                index = end
         index += 1
     return blocks
 
@@ -132,22 +152,11 @@ def _check_local(local: Path) -> None:
     local.parent.mkdir(parents=True, exist_ok=True)
 
 
-def _decide(
-    resolve: Optional[Resolver], kind: str, key: str, shared: str, local: str
-) -> str:
-    return resolve(kind, key, shared, local) if resolve else "skip"
-
-
 # --- text files (for example ~/.bashrc) ---------------------------------------
 
 
-def added_chunks(shared: Path) -> list[Chunk]:
-    """Lines of `shared` that differ from the committed version, grouped into chunks.
-
-    A chunk that touches an externally managed block grows to the whole block."""
-    if not shared.is_file():
-        return []
-    result = subprocess.run(
+def _git_diff(shared: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
         [
             "git",
             "-C",
@@ -162,29 +171,38 @@ def added_chunks(shared: Path) -> list[Chunk]:
         capture_output=True,
         text=True,
     )
-    if result.returncode != 0:
-        return []
-    lines = shared.read_text(encoding="utf-8").splitlines(keepends=True)
+
+
+def _diff_spans(diff: str) -> list[list[int]]:
+    """[start, end) line ranges that the hunks of a `-U0` diff add."""
     spans = []
-    for match in re.finditer(
-        r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", result.stdout, re.MULTILINE
-    ):
+    for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
         start, count = int(match.group(1)), int(match.group(2) or 1)
         if count:
             spans.append([start - 1, start - 1 + count])
-    blocks = managed_blocks([line.rstrip("\n") for line in lines])
+    return spans
+
+
+def _grow_to_blocks(spans: list[list[int]], blocks: list[tuple[int, int]]) -> None:
     for span in spans:
         for first, last in blocks:
             if span[0] <= last and span[1] > first:
                 span[0], span[1] = min(span[0], first), max(span[1], last + 1)
+
+
+def _merge_spans(spans: list[list[int]]) -> list[list[int]]:
     merged: list[list[int]] = []
     for span in sorted(spans):
         if merged and span[0] <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], span[1])
         else:
             merged.append(span)
+    return merged
+
+
+def _chunks_of(lines: list[str], spans: list[list[int]]) -> list[Chunk]:
     chunks = []
-    for start, end in merged:
+    for start, end in spans:
         text = "".join(lines[start:end])
         if not text.endswith("\n"):
             text += "\n"
@@ -194,6 +212,21 @@ def added_chunks(shared: Path) -> list[Chunk]:
         if first_line:
             chunks.append(Chunk(first_line, text, start, end))
     return chunks
+
+
+def added_chunks(shared: Path) -> list[Chunk]:
+    """Lines of `shared` that differ from the committed version, grouped into chunks.
+
+    A chunk that touches an externally managed block grows to the whole block."""
+    if not shared.is_file():
+        return []
+    result = _git_diff(shared)
+    if result.returncode != 0:
+        return []
+    lines = shared.read_text(encoding="utf-8").splitlines(keepends=True)
+    spans = _diff_spans(result.stdout)
+    _grow_to_blocks(spans, managed_blocks([line.rstrip("\n") for line in lines]))
+    return _chunks_of(lines, _merge_spans(spans))
 
 
 def _classify(
@@ -219,52 +252,77 @@ def text_pending(shared: Path, local: Path) -> bool:
     return bool(_classify(shared, local)[0])
 
 
-def relocate_text(
-    shared: Path,
+def _resolve_text_conflicts(
     local: Path,
-    backup_dir: Path,
-    select: Optional[Selector] = None,
-    resolve: Optional[Resolver] = None,
-) -> Report:
-    report = Report()
-    known, new, conflicts = _classify(shared, local)
-    chosen = list(select(new)) if select and new else []
-    removals = list(known)
+    conflicts: list[Chunk],
+    resolve: Optional[Resolver],
+    report: Report,
+) -> tuple[list[Chunk], dict[str, str]]:
+    """(chunks to remove from the shared file, bodies to store in the local file)."""
+    removals: list[Chunk] = []
     replacements: dict[str, str] = {}
     for chunk in conflicts:
         local_body = marked_blocks(local.read_text(encoding="utf-8"))[chunk.key]
-        choice = _decide(resolve, "text", chunk.key, chunk.text, local_body)
+        choice = (
+            resolve("text", chunk.key, chunk.text, local_body) if resolve else "skip"
+        )
         if choice == "skip":
             report.conflicts.append(chunk.key)
             continue
         removals.append(chunk)
         if choice == "shared":
             replacements[chunk.key] = chunk.text
-    if not (removals or chosen):
-        return report
-    if local.exists() or chosen or replacements:
-        _check_local(local)
-    local_text = local.read_text(encoding="utf-8") if local.is_file() else ""
-    _backup(backup_dir, shared, local)
-    for chunk in chosen:
-        replacements[chunk.key] = chunk.text
-        report.moved.append(chunk.key)
-    report.removed.extend(chunk.key for chunk in known)
-    if replacements:
-        for key, body in replacements.items():
-            local_text = _replace_or_append(local_text, key, body)
-        _write(local, local_text, 0o644)  # stored before it leaves the shared file
-    drop = {
-        index
-        for chunk in [*removals, *chosen]
-        for index in range(chunk.start, chunk.end)
-    }
+    return removals, replacements
+
+
+def _touches_local(local: Path, chosen: list[Chunk], replacements: dict) -> bool:
+    if chosen or replacements:
+        return True
+    return local.exists()
+
+
+def _store_text(local: Path, local_text: str, replacements: dict[str, str]) -> None:
+    if not replacements:
+        return
+    for key, body in replacements.items():
+        local_text = _replace_or_append(local_text, key, body)
+    _write(local, local_text, 0o644)
+
+
+def _drop_chunks(shared: Path, chunks: list[Chunk]) -> None:
+    """Write `shared` without the lines of the chunks."""
+    drop = {index for chunk in chunks for index in range(chunk.start, chunk.end)}
     lines = shared.read_text(encoding="utf-8").splitlines(keepends=True)
     _write(
         shared,
         "".join(line for index, line in enumerate(lines) if index not in drop),
         shared.stat().st_mode & 0o777,
     )
+
+
+def relocate_text(
+    files: OverrideFiles,
+    select: Optional[Selector] = None,
+    resolve: Optional[Resolver] = None,
+) -> Report:
+    shared, local = files.shared, files.local
+    report = Report()
+    known, new, conflicts = _classify(shared, local)
+    chosen = list(select(new)) if select and new else []
+    resolved, replacements = _resolve_text_conflicts(local, conflicts, resolve, report)
+    removals = [*known, *resolved]
+    if not (removals or chosen):
+        return report
+    if _touches_local(local, chosen, replacements):
+        _check_local(local)
+    local_text = local.read_text(encoding="utf-8") if local.is_file() else ""
+    _backup(files.backup_dir, shared, local)
+    for chunk in chosen:
+        replacements[chunk.key] = chunk.text
+        report.moved.append(chunk.key)
+    report.removed.extend(chunk.key for chunk in known)
+    _store_text(local, local_text, replacements)  # before it leaves the shared file
+    _drop_chunks(shared, [*removals, *chosen])
     return report
 
 
@@ -313,13 +371,64 @@ def _git_snippet(key: str, values: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+@dataclass
+class GitMoves:
+    """What relocating host-only Git keys stores in the local file and unsets."""
+
+    local: Path
+    resolve: Optional[Resolver]
+    report: Report
+    stores: dict[str, list[str]] = field(default_factory=dict)
+    unset: list[str] = field(default_factory=list)
+
+    def plan(self, key: str, values: list[str], current: Optional[list[str]]) -> None:
+        """Decide one key of the shared file; `current` is its local value."""
+        if current is None:
+            self.stores[key] = values
+            self.report.moved.append(key)
+        elif current == values:
+            self.report.removed.append(key)
+        elif not self._resolve_conflict(key, values, current):
+            return
+        self.unset.append(key)
+
+    def _resolve_conflict(
+        self, key: str, values: list[str], current: list[str]
+    ) -> bool:
+        """False when the user leaves the different values as they are."""
+        choice = (
+            self.resolve("git", key, "\n".join(values), "\n".join(current))
+            if self.resolve
+            else "skip"
+        )
+        if choice == "skip":
+            self.report.conflicts.append(key)
+            return False
+        if choice == "shared":
+            git_config(self.local, "--unset-all", key)
+            self.stores[key] = values
+        (self.report.moved if choice == "shared" else self.report.removed).append(key)
+        return True
+
+
+def _store_git_settings(local: Path, stores: dict[str, list[str]]) -> None:
+    if not stores:
+        return
+    if not local.exists():
+        os.close(os.open(local, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    local.chmod(0o600)
+    text = local.read_text(encoding="utf-8")
+    for key, values in stores.items():
+        text = _replace_or_append(text, key, _git_snippet(key, values))
+    _write(local, text, 0o600)
+
+
 def relocate_git(
-    shared: Path,
-    local: Path,
-    backup_dir: Path,
+    files: OverrideFiles,
     resolve: Optional[Resolver] = None,
     check: bool = False,
 ) -> Report:
+    shared, local = files.shared, files.local
     if not shared.is_file():
         raise RuntimeError(f"shared Git configuration is missing: {shared}")
     report = Report()
@@ -331,37 +440,14 @@ def relocate_git(
         return report
     _check_local(local)
     local_settings = host_settings(local) if local.exists() else {}
-    stores: dict[str, list[str]] = {}
-    unset: list[str] = []
+    moves = GitMoves(local, resolve, report)
     for key, values in settings.items():
-        current = local_settings.get(key)
-        if current is None:
-            stores[key] = values
-            report.moved.append(key)
-        elif current == values:
-            report.removed.append(key)
-        else:
-            choice = _decide(resolve, "git", key, "\n".join(values), "\n".join(current))
-            if choice == "skip":
-                report.conflicts.append(key)
-                continue
-            if choice == "shared":
-                git_config(local, "--unset-all", key)
-                stores[key] = values
-            (report.moved if choice == "shared" else report.removed).append(key)
-        unset.append(key)
-    if not unset:
+        moves.plan(key, values, local_settings.get(key))
+    if not moves.unset:
         return report
-    _backup(backup_dir, shared, local)
-    if stores:
-        if not local.exists():
-            os.close(os.open(local, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        local.chmod(0o600)
-        text = local.read_text(encoding="utf-8")
-        for key, values in stores.items():
-            text = _replace_or_append(text, key, _git_snippet(key, values))
-        _write(local, text, 0o600)
-    for key in unset:
+    _backup(files.backup_dir, shared, local)
+    _store_git_settings(local, moves.stores)
+    for key in moves.unset:
         git_config(shared, "--unset-all", key)
     return report
 
@@ -395,7 +481,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     try:
         check = args.check or os.environ.get("CI", "").lower() in {"1", "true"}
-        report = relocate_git(args.shared, args.local, backup, check=check)
+        report = relocate_git(
+            OverrideFiles(args.shared, args.local, backup), check=check
+        )
     except (OSError, RuntimeError) as error:
         print(f"local-overrides: {error}")
         return 1

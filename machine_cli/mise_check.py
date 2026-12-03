@@ -5,6 +5,8 @@ A tool is declared once: not in two fragments, and not in an Ansible package lis
 tool names one Python minor, so its uv lock pins no dependencies for other Pythons.
 """
 
+# aihealth: disable=primitive_obsession -- tool names, paths and error lines are plain strings and dicts
+
 from __future__ import annotations
 
 import re
@@ -81,45 +83,48 @@ def short_name(tool: str) -> str:
     return re.split(r"[:/]", tool)[-1]
 
 
+def _strings(value: object) -> Iterable[str]:
+    """Every string in nested lists and dicts, depth first."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+
+
 def apt_packages(repo: Path = REPO) -> List[str]:
     variables = yaml.safe_load(
         (repo / "ansible" / "group_vars" / "all" / "packages.yml").read_text()
     )
     names: List[str] = []
-
-    def walk(value: object) -> None:
-        if isinstance(value, str):
-            names.append(value)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-
     for key, value in variables.items():
         if key.startswith("packages_"):
-            walk(value)
+            names.extend(_strings(value))
     return names
 
 
-def check(repo: Path = REPO) -> List[str]:
+def _pipx_errors(repo: Path, path: Path, lines: Dict[str, str]) -> List[str]:
+    return [
+        f"pipx tool {tool!r} in {path.relative_to(repo)} names no Python "
+        'minor; declare it as { version = "...", python = "3.14" }'
+        for tool, line in lines.items()
+        if tool.startswith("pipx:") and not _PYTHON.search(line)
+    ]
+
+
+def _duplicate_errors(declared: Dict[str, List[str]]) -> List[str]:
+    return [
+        f"mise tool {tool!r} is declared in several fragments: {', '.join(paths)}"
+        for tool, paths in sorted(declared.items())
+        if len(paths) > 1
+    ]
+
+
+def _apt_errors(declared: Dict[str, List[str]], packages: set[str]) -> List[str]:
     errors: List[str] = []
-    declared: Dict[str, List[str]] = defaultdict(list)
-    for path in fragments(repo):
-        for tool, line in tool_lines(path).items():
-            declared[tool].append(str(path.relative_to(repo)))
-            if tool.startswith("pipx:") and not _PYTHON.search(line):
-                errors.append(
-                    f"pipx tool {tool!r} in {path.relative_to(repo)} names no Python "
-                    'minor; declare it as { version = "...", python = "3.14" }'
-                )
-    for tool, paths in sorted(declared.items()):
-        if len(paths) > 1:
-            errors.append(
-                f"mise tool {tool!r} is declared in several fragments: {', '.join(paths)}"
-            )
-    packages = set(apt_packages(repo))
     for tool, paths in sorted(declared.items()):
         name = short_name(tool)
         apt = APT_NAMES.get(name, name)
@@ -128,6 +133,19 @@ def check(repo: Path = REPO) -> List[str]:
                 f"{name!r} is a mise tool ({paths[0]}) and an Ansible package in "
                 "ansible/group_vars/all/packages.yml; keep one"
             )
+    return errors
+
+
+def check(repo: Path = REPO) -> List[str]:
+    errors: List[str] = []
+    declared: Dict[str, List[str]] = defaultdict(list)
+    for path in fragments(repo):
+        lines = tool_lines(path)
+        for tool in lines:
+            declared[tool].append(str(path.relative_to(repo)))
+        errors.extend(_pipx_errors(repo, path, lines))
+    errors.extend(_duplicate_errors(declared))
+    errors.extend(_apt_errors(declared, set(apt_packages(repo))))
     return errors
 
 

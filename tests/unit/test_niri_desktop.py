@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 
 import jinja2
 import yaml
 
+from gpg_helpers import fingerprints
 from package_sets import ANSIBLE, REPO
 
 ROLE = ANSIBLE / "roles/niri_desktop"
@@ -18,19 +17,7 @@ GROUP = REPO / "home/niri"
 
 
 def test_pinned_key_has_the_ppa_fingerprint(tmp_path):
-    result = subprocess.run(
-        ["gpg", "--show-keys", "--with-colons", str(KEY)],
-        env={**os.environ, "GNUPGHOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    fingerprints = [
-        line.split(":")[9]
-        for line in result.stdout.splitlines()
-        if line.startswith("fpr:")
-    ]
-    assert fingerprints == [FINGERPRINT]
+    assert fingerprints(KEY, tmp_path) == [FINGERPRINT]
 
 
 def _defaults():

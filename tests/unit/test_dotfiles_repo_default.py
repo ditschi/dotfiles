@@ -7,18 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from machine_loader import fake_checkout
 from package_sets import REPO
 
 ALIASES = REPO / "home/core/.shell/common/aliases.sh"
 SHELLS = [shell for shell in ("bash", "zsh") if shutil.which(shell)]
-
-
-def _checkout(path: Path) -> Path:
-    (path / ".git").mkdir(parents=True)
-    (path / "home").mkdir()
-    (path / "machine_cli").mkdir()
-    (path / "machine_cli/machine").write_text("#!/bin/sh\n")
-    return path
 
 
 def _link(home: Path, target: Path) -> None:
@@ -42,8 +35,8 @@ def _repo_after_sourcing(
 @pytest.mark.parametrize("shell", SHELLS)
 def test_default_follows_the_machine_link_over_a_stale_clone(tmp_path, shell):
     home = tmp_path / "home"
-    live = _checkout(tmp_path / "src/dotfiles")
-    _checkout(home / "dotfiles")
+    live = fake_checkout(tmp_path / "src/dotfiles")
+    fake_checkout(home / "dotfiles")
     _link(home, live / "machine_cli/machine")
 
     result = _repo_after_sourcing(shell, home)
@@ -55,7 +48,7 @@ def test_default_follows_the_machine_link_over_a_stale_clone(tmp_path, shell):
 @pytest.mark.parametrize("shell", SHELLS)
 def test_explicit_value_is_kept(tmp_path, shell):
     home = tmp_path / "home"
-    live = _checkout(tmp_path / "src/dotfiles")
+    live = fake_checkout(tmp_path / "src/dotfiles")
     _link(home, live / "machine_cli/machine")
 
     result = _repo_after_sourcing(shell, home, DOTFILES_REPO="/elsewhere")

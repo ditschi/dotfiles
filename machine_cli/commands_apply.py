@@ -48,7 +48,7 @@ class ApplyMixin:
     def run_ansible_or_hint(self, playbook, limit, local, ask_become) -> None:
         """Run Ansible; on failure name the host-config setting for hosts without root."""
         try:
-            self.run_ansible(playbook, limit, local, ask_become)
+            self.run_ansible(playbook, limit, force_local=local, ask_become=ask_become)
         except subprocess.CalledProcessError:
             log(
                 "ansible failed; if this host cannot become root, set `ansible: false` "

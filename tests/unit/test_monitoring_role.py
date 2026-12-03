@@ -1,4 +1,4 @@
-"""monitoring role: pinned InfluxData key; config, output and start rule without root."""
+"""monitoring role: pinned Telegraf release and key; config, output and start rule without root."""
 
 from __future__ import annotations
 
@@ -11,29 +11,63 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from package_sets import ANSIBLE
+from gpg_helpers import fingerprints
+from package_sets import ANSIBLE, run_play_on_localhost
 
 ROLE = ANSIBLE / "roles/monitoring"
 KEY = ROLE / "files/influxdata-archive.asc"
+# Binary form of KEY: gpgv reads no armored keyrings, and hosts without gnupg cannot dearmor.
+KEYRING = ROLE / "files/influxdata-archive.gpg"
+DEFAULTS = ROLE / "defaults/main.yml"
 # Primary key of https://repos.influxdata.com/influxdata-archive.key (docs.influxdata.com).
 FINGERPRINT = "24C975CBA61A024EE1B631787C3D57159FC2F927"  # pragma: allowlist secret
 
 
 def test_pinned_key_has_the_influxdata_fingerprint(tmp_path):
-    result = subprocess.run(
-        ["gpg", "--show-keys", "--with-colons", str(KEY)],
+    primary = fingerprints(KEY, tmp_path)[0]
+    assert primary == FINGERPRINT
+
+
+def test_keyring_is_the_dearmored_pinned_key(tmp_path):
+    dearmored = subprocess.run(
+        ["gpg", "--dearmor"],
+        input=KEY.read_bytes(),
         env={**os.environ, "GNUPGHOME": str(tmp_path)},
         capture_output=True,
-        text=True,
         check=True,
+    ).stdout
+    assert KEYRING.read_bytes() == dearmored
+
+
+def test_telegraf_version_is_pinned_for_renovate():
+    text = DEFAULTS.read_text(encoding="utf-8")
+    version = yaml.safe_load(text)["monitoring_telegraf_version"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    # renovate.json reads this annotation on the line before the pin
+    assert re.search(
+        r"^# renovate: datasource=github-releases depName=influxdata/telegraf"
+        r" extractVersion=\^v\(\?<version>\.\+\)\$\n"
+        r'monitoring_telegraf_version: "\d+\.\d+\.\d+"$',
+        text,
+        re.M,
     )
-    primary = [
-        line.split(":")[9]
-        for line in result.stdout.splitlines()
-        if line.startswith("fpr:")
-    ][0]
-    assert primary == FINGERPRINT
+
+
+def test_telegraf_comes_from_the_release_package_not_an_apt_source():
+    defaults = yaml.safe_load(DEFAULTS.read_text(encoding="utf-8"))
+    assert defaults["monitoring_telegraf_url_base"] == (
+        "https://dl.influxdata.com/telegraf/releases"
+    )
+    role = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted(ROLE.rglob("*"))
+        if p.is_file() and p.suffix in (".yml", ".j2")
+    )
+    for gone in ("influxdata.sources", "sources.list.d", "update_cache"):
+        assert gone not in role
+    assert not (ROLE / "templates/influxdata.sources.j2").exists()
 
 
 needs_ansible = pytest.mark.skipif(
@@ -251,3 +285,108 @@ def test_smart_fragment_brings_the_smartctl_rule_and_leaves_with_it(apply_role):
     assert {"machine_base.conf", "machine_server.conf"} <= _names(etc)
     assert not rule.exists()
     assert not dropin.exists()
+
+
+def _gpg(home: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "gpg",
+            "--batch",
+            "--quiet",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            *args,
+        ],
+        env={**os.environ, "GNUPGHOME": str(home)},
+        capture_output=True,
+        check=True,
+    )
+
+
+@pytest.fixture
+def release_dir(tmp_path):
+    """A fake release for armhf signed by a throwaway key, served as file:// URLs.
+
+    Yields the release directory, the throwaway keyring and the package name.
+    """
+    home = tmp_path / "gnupg"
+    home.mkdir(mode=0o700)
+    _gpg(home, "--quick-gen-key", "test@example.invalid", "ed25519", "sign", "never")
+    keyring = tmp_path / "throwaway.gpg"
+    _gpg(home, "--output", str(keyring), "--export")
+    release = tmp_path / "release"
+    release.mkdir()
+    deb = release / "telegraf_9.9.9-1_armhf.deb"
+    deb.write_bytes(b"not really a deb")
+    _gpg(home, "--armor", "--detach-sign", "--output", f"{deb}.asc", str(deb))
+    yield release, keyring, deb
+
+
+def _fetch(
+    tmp_path: Path, release: Path, keyring: Path, arch: str = "armhf"
+) -> subprocess.CompletedProcess:
+    """Run the role's download and signature check against the fake release."""
+    include = {"name": str(ROLE), "tasks_from": "fetch_telegraf.yml"}
+    # as the role does after the install
+    cleanup = {
+        "ansible.builtin.file": {
+            "path": "{{ monitoring_telegraf_tmp.path }}",
+            "state": "absent",
+        },
+        "when": "monitoring_telegraf_tmp.path is defined",
+    }
+    block = [
+        {"ansible.builtin.include_role": include},
+        {"ansible.builtin.debug": {"msg": "fetched {{ monitoring_telegraf_deb }}"}},
+    ]
+    play = {
+        "vars": {
+            "monitoring_telegraf_version": "9.9.9",
+            "monitoring_telegraf_url_base": release.as_uri(),
+            "monitoring_telegraf_keyring": str(keyring),
+            "monitoring_telegraf_arch": arch,
+        },
+        "tasks": [{"block": block, "always": [cleanup]}],
+    }
+    return run_play_on_localhost(tmp_path, play)
+
+
+needs_gpgv = pytest.mark.skipif(not shutil.which("gpgv"), reason="gpgv not installed")
+
+
+@needs_ansible
+@needs_gpgv
+def test_fetch_accepts_a_package_signed_by_the_keyring(tmp_path, release_dir):
+    release, keyring, _deb = release_dir
+    result = _fetch(tmp_path, release, keyring)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"fetched \S+/telegraf_9\.9\.9-1_armhf\.deb", result.stdout)
+
+
+@needs_ansible
+@needs_gpgv
+def test_fetch_rejects_a_tampered_package(tmp_path, release_dir):
+    release, keyring, deb = release_dir
+    deb.write_bytes(b"tampered")
+    result = _fetch(tmp_path, release, keyring)
+    assert result.returncode != 0
+    assert "Verify the Telegraf package signature" in result.stdout
+
+
+@needs_ansible
+@needs_gpgv
+def test_fetch_rejects_a_package_not_signed_by_influxdata(tmp_path, release_dir):
+    release, _keyring, _deb = release_dir
+    result = _fetch(tmp_path, release, KEYRING)
+    assert result.returncode != 0
+    assert "Verify the Telegraf package signature" in result.stdout
+
+
+@needs_ansible
+def test_fetch_refuses_an_unknown_architecture(tmp_path, release_dir):
+    release, keyring, _deb = release_dir
+    result = _fetch(tmp_path, release, keyring, arch="riscv64")
+    assert result.returncode != 0
+    assert "No Telegraf release package for riscv64" in result.stdout

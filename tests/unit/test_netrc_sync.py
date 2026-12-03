@@ -7,6 +7,7 @@ import pytest
 from machine_cli.netrc_sync import parse_netrc, replace_tokens
 from env_helpers import (
     answer_env_prompts as _answer,
+    assert_skip_preselected,
     answer_yes_no as _yes_no,
     bw_item as _bw_item,
     bw_set_item as _bw_set_item,
@@ -72,6 +73,27 @@ def _pulled(tmp_path, monkeypatch, fake_bw, **kwargs):
 def _edit(home, old, new):
     path = home / ".netrc"
     path.write_text(path.read_text().replace(old, new))
+
+
+def _answered_push(monkeypatch, machine, *yes_no):
+    """Choose "push" at the edits prompt, then answer the yes/no questions."""
+    _answer(monkeypatch, machine, "push")
+    return _yes_no(monkeypatch, *yes_no)
+
+
+def _without_legacy_block(tmp_path, monkeypatch, fake_bw):
+    machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
+    path = home / ".netrc"
+    path.write_text(
+        path.read_text().replace(
+            "machine legacy.example\n  login bob\n  password lit-1\n", ""
+        )
+    )
+    return machine, path
+
+
+def _set_group_notes(fake_bw, notes):
+    _bw_set_item(fake_bw, "netrc/groups/work", {"id": "netrc-id", **_item(notes)})
 
 
 def _all_output(capsys) -> str:
@@ -273,9 +295,7 @@ def test_pull_asks_with_skip_preselected(tmp_path, monkeypatch, fake_bw):
     asked = _answer(monkeypatch, machine, "skip")
 
     assert machine.cmd_env_pull() == 0
-    [(choices, default)] = asked
-    assert [c.split(" ")[0] for c in choices] == ["push", "discard", "skip"]
-    assert default.startswith("skip")
+    assert_skip_preselected(asked)
     assert (home / ".netrc").read_text() == edited
 
 
@@ -313,8 +333,7 @@ def test_pull_pushes_a_changed_referenced_value_into_the_referenced_item(
 def test_push_replaces_a_changed_literal_in_the_notes(tmp_path, monkeypatch, fake_bw):
     machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
     _edit(home, "lit-1", "lit-2")
-    _answer(monkeypatch, machine, "push")
-    _yes_no(monkeypatch)
+    _answered_push(monkeypatch, machine)
 
     assert machine.cmd_env_pull() == 0
     assert _bw_item(fake_bw, "netrc/groups/work")["notes"] == NOTES.replace(
@@ -388,15 +407,8 @@ def test_push_writes_nothing_when_not_confirmed(tmp_path, monkeypatch, fake_bw):
 
 
 def test_push_offers_removal_with_no_preselected(tmp_path, monkeypatch, fake_bw):
-    machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
-    path = home / ".netrc"
-    path.write_text(
-        path.read_text().replace(
-            "machine legacy.example\n  login bob\n  password lit-1\n", ""
-        )
-    )
-    _answer(monkeypatch, machine, "push")
-    asked = _yes_no(monkeypatch)
+    machine, _path = _without_legacy_block(tmp_path, monkeypatch, fake_bw)
+    asked = _answered_push(monkeypatch, machine)
 
     assert machine.cmd_env_pull() == 0
     [(question, default)] = asked[:1]
@@ -405,15 +417,8 @@ def test_push_offers_removal_with_no_preselected(tmp_path, monkeypatch, fake_bw)
 
 
 def test_push_removes_a_block_after_a_yes(tmp_path, monkeypatch, fake_bw):
-    machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
-    path = home / ".netrc"
-    path.write_text(
-        path.read_text().replace(
-            "machine legacy.example\n  login bob\n  password lit-1\n", ""
-        )
-    )
-    _answer(monkeypatch, machine, "push")
-    _yes_no(monkeypatch, True, True)
+    machine, path = _without_legacy_block(tmp_path, monkeypatch, fake_bw)
+    _answered_push(monkeypatch, machine, True, True)
 
     assert machine.cmd_env_pull() == 0
     notes = _bw_item(fake_bw, "netrc/groups/work")["notes"]
@@ -426,13 +431,8 @@ def test_push_leaves_a_block_changed_only_in_bitwarden_alone(
 ):
     machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
     _edit(home, "lit-1", "lit-2")
-    _bw_set_item(
-        fake_bw,
-        "netrc/groups/work",
-        {"id": "netrc-id", **_item(NOTES.replace("bob", "bobby"))},
-    )
-    _answer(monkeypatch, machine, "push")
-    asked = _yes_no(monkeypatch)
+    _set_group_notes(fake_bw, NOTES.replace("bob", "bobby"))
+    asked = _answered_push(monkeypatch, machine)
 
     assert machine.cmd_env_pull() == 0
     assert any("legacy.example" in q and "overwrite" in q for q, _d in asked)
@@ -442,11 +442,7 @@ def test_push_leaves_a_block_changed_only_in_bitwarden_alone(
 def test_the_same_new_value_on_both_sides_is_no_edit(tmp_path, monkeypatch, fake_bw):
     machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
     _edit(home, "lit-1", "lit-2")
-    _bw_set_item(
-        fake_bw,
-        "netrc/groups/work",
-        {"id": "netrc-id", **_item(NOTES.replace("lit-1", "lit-2"))},
-    )
+    _set_group_notes(fake_bw, NOTES.replace("lit-1", "lit-2"))
     asked = _answer(monkeypatch, machine, "skip")
 
     assert machine.cmd_env_pull() == 0
@@ -584,8 +580,7 @@ def test_push_refuses_a_new_value_that_a_netrc_cannot_hold(
 ):
     machine, home = _pulled(tmp_path, monkeypatch, fake_bw)
     _edit(home, "lit-1", "lit'2")
-    _answer(monkeypatch, machine, "push")
-    _yes_no(monkeypatch)
+    _answered_push(monkeypatch, machine)
 
     assert machine.cmd_env_pull() == 0
     assert _bw_item(fake_bw, "netrc/groups/work")["notes"] == NOTES

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from machine_loader import load_machine_module
+from machine_loader import load_machine_module, offline_machine
 from package_sets import REPO
 
 MACHINE = REPO / "machine_cli/machine"
@@ -46,12 +46,10 @@ def isolated_machine(tmp_path, monkeypatch):
     monkeypatch.delenv("MACHINE_SSH_KEY", raising=False)
     monkeypatch.delenv("MACHINE_PROFILE", raising=False)
     monkeypatch.delenv("SUDO_USER", raising=False)
-    cli = load_machine_module("machine_keys", MACHINE)
-    monkeypatch.setattr(cli.system, "in_docker", lambda: False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: False)
     # No versioned host file may match, whatever machine the tests run on.
-    monkeypatch.setattr(cli.system, "hostname_short", lambda: "unit-test-host")
-    machine = cli.Machine()
+    cli, machine = offline_machine(
+        monkeypatch, "machine_keys", MACHINE, "unit-test-host"
+    )
     # never ask the real sudo from a test
     monkeypatch.setattr(machine, "authenticate_sudo_for_ansible", lambda _ask: None)
     return cli, machine

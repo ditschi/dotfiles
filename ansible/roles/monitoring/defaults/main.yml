@@ -24,8 +24,13 @@ monitoring_smartctl: /usr/sbin/smartctl
 monitoring_sudoers_file: /etc/sudoers.d/telegraf-smartctl
 monitoring_smartctl_log_dropin: /etc/systemd/system/telegraf.service.d/smartctl-log.conf
 
-# InfluxData apt source; key pinned in files/influxdata-archive.asc
-# (fingerprint 24C975CBA61A024EE1B631787C3D57159FC2F927).
-monitoring_repo_url: https://repos.influxdata.com/debian
-monitoring_keyring: /etc/apt/keyrings/influxdata-archive.asc
-monitoring_source: /etc/apt/sources.list.d/influxdata.sources
+# Telegraf release package from InfluxData (no apt source: its CDN serves index files from
+# different publishes). Signature checked against files/influxdata-archive.asc
+# (fingerprint 24C975CBA61A024EE1B631787C3D57159FC2F927), read by gpgv in its binary
+# form influxdata-archive.gpg. Renovate raises the version (renovate.json).
+# renovate: datasource=github-releases depName=influxdata/telegraf extractVersion=^v(?<version>.+)$
+monitoring_telegraf_version: "1.40.4"
+monitoring_telegraf_url_base: https://dl.influxdata.com/telegraf/releases
+monitoring_telegraf_keyring: influxdata-archive.gpg
+# dpkg architectures InfluxData builds packages for (and the hosts run).
+monitoring_telegraf_arches: [amd64, arm64, armhf]

@@ -16,13 +16,8 @@ def load_cli() -> ModuleType:
     return load_machine_module("machine_cli_hosts", MACHINE)
 
 
-def home_env(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
-    """A dotfiles checkout and a HOME under tmp_path, with machine's paths in HOME."""
-    repo = tmp_path / "dotfiles"
-    (repo / "home").mkdir(parents=True)
-    (repo / ".git").mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
+def point_machine_at(monkeypatch, home: Path, repo: Path) -> None:
+    """Environment that makes machine use this HOME and dotfiles checkout."""
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("DOTFILES_REPO", str(repo))
     monkeypatch.setenv(
@@ -32,6 +27,16 @@ def home_env(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
         "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
     )
     monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
+
+
+def home_env(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    """A dotfiles checkout and a HOME under tmp_path, with machine's paths in HOME."""
+    repo = tmp_path / "dotfiles"
+    (repo / "home").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    point_machine_at(monkeypatch, home, repo)
     return repo, home
 
 

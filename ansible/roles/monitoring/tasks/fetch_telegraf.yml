@@ -1,0 +1,53 @@
+---
+# Download the pinned Telegraf release package for monitoring_telegraf_arch into a
+# temporary directory and check its InfluxData signature. Sets monitoring_telegraf_tmp
+# (the caller removes it) and monitoring_telegraf_deb.
+
+- name: Check that InfluxData builds Telegraf for this architecture
+  ansible.builtin.assert:
+    that: monitoring_telegraf_arch in monitoring_telegraf_arches
+    fail_msg: >-
+      No Telegraf release package for {{ monitoring_telegraf_arch }}
+      (InfluxData builds {{ monitoring_telegraf_arches | join(', ') }}).
+    quiet: true
+
+- name: Create a download directory for the Telegraf package
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: telegraf.
+  register: monitoring_telegraf_tmp
+
+- name: Set the Telegraf package path
+  ansible.builtin.set_fact:
+    monitoring_telegraf_deb: >-
+      {{ monitoring_telegraf_tmp.path }}/telegraf_{{ monitoring_telegraf_version }}-1_{{ monitoring_telegraf_arch }}.deb
+
+- name: Download the Telegraf package and its signature
+  ansible.builtin.get_url:
+    url: "{{ monitoring_telegraf_url_base }}/{{ monitoring_telegraf_deb | basename }}{{ item }}"
+    dest: "{{ monitoring_telegraf_deb }}{{ item }}"
+    mode: "0644"
+    # about 80-90 MB; get_url's default read timeout (10s) is too short for slow links
+    timeout: 120
+  loop: ["", ".asc"]
+  # Released files never change, so a retry cannot mix versions.
+  register: monitoring_telegraf_download
+  retries: 3
+  delay: 10
+  until: monitoring_telegraf_download is succeeded
+
+- name: Copy the InfluxData keyring for the signature check
+  ansible.builtin.copy:
+    src: "{{ monitoring_telegraf_keyring }}"
+    dest: "{{ monitoring_telegraf_tmp.path }}/influxdata.gpg"
+    mode: "0644"
+
+- name: Verify the Telegraf package signature
+  ansible.builtin.command:
+    argv:
+      - gpgv
+      - --keyring
+      - "{{ monitoring_telegraf_tmp.path }}/influxdata.gpg"
+      - "{{ monitoring_telegraf_deb }}.asc"
+      - "{{ monitoring_telegraf_deb }}"
+  changed_when: false

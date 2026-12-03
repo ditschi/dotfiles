@@ -43,17 +43,9 @@ def tests(session: nox.Session) -> None:
 
 @nox.session(name="code-health", python=False)
 def code_health(session: nox.Session) -> None:
-    """ai-health scan of each component and their scores (docs/code-health.md)."""
+    """ai-health scan of the repository and the score of each component (docs/code-health.md)."""
     session.run(
         "scripts/aihealth", "scan", ".", "--config", ".aihealth.toml", external=True
-    )
-    session.run(
-        "scripts/aihealth",
-        "scan",
-        "tests",
-        "--config",
-        ".aihealth-tests.toml",
-        external=True,
     )
     session.run("scripts/aihealth_components.py", external=True)
 

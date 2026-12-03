@@ -119,9 +119,7 @@ class LocalOverridesMixin:
         self._move_overrides(
             GITCONFIG,
             lambda shared, local: local_overrides.relocate_git(
-                shared,
-                local,
-                self._overrides_backup(),
+                local_overrides.OverrideFiles(shared, local, self._overrides_backup()),
                 resolve_conflict if interactive else None,
             ),
         )
@@ -130,9 +128,7 @@ class LocalOverridesMixin:
         self._move_overrides(
             BASHRC,
             lambda shared, local: local_overrides.relocate_text(
-                shared,
-                local,
-                self._overrides_backup(),
+                local_overrides.OverrideFiles(shared, local, self._overrides_backup()),
                 self._bashrc_selector(shared) if interactive else None,
                 resolve_conflict if interactive else None,
             ),

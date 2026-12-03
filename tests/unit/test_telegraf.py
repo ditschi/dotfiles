@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from machine_loader import load_machine_module
+from bw_machine_helpers import add_playbook, bw_home_env, fake_ansible_run
+from machine_loader import offline_machine
 from package_sets import REPO
 
 from machine_cli.bw_client import INFLUX_KEYS  # noqa: E402
@@ -20,29 +20,10 @@ ITEM = "influxdb-telegraf-write"
 
 def telegraf_machine(tmp_path, monkeypatch, fake_bw, features=("monitoring",)):
     bw, store = fake_bw
-    repo = tmp_path / "dotfiles"
-    (repo / "home").mkdir(parents=True)
-    (repo / ".git").mkdir()
-    (repo / "ansible").mkdir()
-    (repo / "ansible/workstation.yml").write_text("---\n", encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("DOTFILES_REPO", str(repo))
-    monkeypatch.setenv("PATH", f"{bw.parent}:{os.environ.get('PATH', '')}")
-    monkeypatch.setenv("BW_SESSION", "fake-session")
-    monkeypatch.setenv(
-        "MACHINE_APPLIED_HOST_FILE", str(home / ".config/machine/profile.yml")
-    )
-    monkeypatch.setenv(
-        "MISE_LOCAL_CONFIG", str(home / ".config/mise/config.local.toml")
-    )
-    monkeypatch.setenv("MACHINE_STATE_DIR", str(home / ".local/share/machine"))
+    repo, home = bw_home_env(tmp_path, monkeypatch, bw)
+    add_playbook(repo)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    cli = load_machine_module("machine_telegraf", MACHINE)
-    monkeypatch.setattr(cli.system, "in_docker", lambda: False)
-    monkeypatch.setattr(cli.system, "is_tty", lambda: False)
-    machine = cli.Machine()
+    cli, machine = offline_machine(monkeypatch, "machine_telegraf", MACHINE, "testhost")
     machine.write_profile("private", "desktop", list(features), [])
     return cli, machine, home, store
 
@@ -136,37 +117,13 @@ def test_credentials_are_read_once_per_command(tmp_path, monkeypatch, fake_bw):
 
 
 def _record_ansible(cli, monkeypatch, machine):
-    seen: list[dict] = []
-    real_run = cli.system.run
     monkeypatch.setattr(machine, "record_ansible_applied", lambda: None)
     # As root, machine starts ansible-playbook without sudo.
     monkeypatch.setattr(cli.system, "is_root", lambda: True)
     # Values from the environment would also go into the private file.
     for key in INFLUX_KEYS:
         monkeypatch.delenv(key, raising=False)
-
-    def fake_run(cmd, **kw):
-        if cmd and cmd[0] == "ansible-playbook":
-            files = [
-                Path(cmd[i + 1][1:])
-                for i, arg in enumerate(cmd)
-                if arg == "--extra-vars" and cmd[i + 1].startswith("@")
-            ]
-            influx = [p for p in files if p.name.startswith("machine-influx-")]
-            seen.append(
-                {
-                    "cmd": list(cmd),
-                    "influx": [
-                        (p, json.loads(p.read_text()), oct(p.stat().st_mode & 0o777))
-                        for p in influx
-                    ],
-                }
-            )
-            return subprocess.CompletedProcess(cmd, 0)
-        return real_run(cmd, **kw)
-
-    monkeypatch.setattr(cli.system, "run", fake_run)
-    return seen
+    return fake_ansible_run(cli, monkeypatch, "machine-influx-", "influx")
 
 
 def test_monitoring_host_hands_influx_vars_to_ansible_only(

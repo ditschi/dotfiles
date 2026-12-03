@@ -7,9 +7,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
 from . import system
+from .attention import AttentionItem
 from .core import log, warn
 from .ssh_blocks import Block, blobs, defined_names, parse_blocks
 from .ssh_host_list import ADD, LOCAL, LOCAL_ONLY_HEADER, REMOVE, SKIP, choice_for
@@ -131,7 +132,7 @@ class SshAttentionMixin:
 
     # --- attention -------------------------------------------------------------------
 
-    def attention_local_blocks(self) -> List[Tuple[str, str, Optional[str], object]]:
+    def attention_local_blocks(self) -> List[AttentionItem]:
         """The item for local host blocks that are not in the host list note."""
         path = self.ssh_list_path()
         if not path or not path.is_file():
@@ -144,7 +145,7 @@ class SshAttentionMixin:
             for b in parse_blocks(text.partition(LOCAL_ONLY_HEADER)[2])[1]
         ]
         return [
-            (
+            AttentionItem(
                 "ssh",
                 f"local SSH host blocks not in {self.ssh_list_item()}: "
                 + ", ".join(names),
@@ -153,13 +154,13 @@ class SshAttentionMixin:
             )
         ]
 
-    def attention_legacy_config(self) -> List[Tuple[str, str, Optional[str], object]]:
+    def attention_legacy_config(self) -> List[AttentionItem]:
         """The item for hosts still taken from the replaced ~/.ssh/config."""
         if not self.ssh_legacy_path.is_file():
             return []
         names = sorted(defined_names(self.ssh_legacy_path.read_text(encoding="utf-8")))
         return [
-            (
+            AttentionItem(
                 "ssh",
                 "hosts still taken from the replaced ~/.ssh/config: "
                 + (", ".join(names) or "global options only"),
@@ -168,13 +169,13 @@ class SshAttentionMixin:
             )
         ]
 
-    def attention_key_files(self) -> List[Tuple[str, str, Optional[str], object]]:
+    def attention_key_files(self) -> List[AttentionItem]:
         """The item for key files that are not pushed yet."""
         unpushed = self.unpushed_key_files()
         if not unpushed:
             return []
         return [
-            (
+            AttentionItem(
                 "ssh",
                 "SSH key files not pushed yet: " + ", ".join(unpushed),
                 "Commit and push them now?",
@@ -182,12 +183,12 @@ class SshAttentionMixin:
             )
         ]
 
-    def attention_gateways(self) -> List[Tuple[str, str, Optional[str], object]]:
+    def attention_gateways(self) -> List[AttentionItem]:
         """The item for an older home gateway next to a newer one."""
         if not self.old_home_gateways():
             return []
         return [
-            (
+            AttentionItem(
                 "ssh",
                 "ssh-route learned a new home gateway; an older one is still stored",
                 None,
@@ -195,8 +196,8 @@ class SshAttentionMixin:
             )
         ]
 
-    def ssh_attention(self) -> List[Tuple[str, str, Optional[str], object]]:
-        """(kind, text, question, resolve) of the open SSH items (no Bitwarden)."""
+    def ssh_attention(self) -> List[AttentionItem]:
+        """The open SSH items (no Bitwarden)."""
         return [
             *self.attention_local_blocks(),
             *self.attention_legacy_config(),

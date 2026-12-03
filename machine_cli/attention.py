@@ -167,8 +167,7 @@ class AttentionMixin:
         items.extend(self._pending_system_items(update))
         items.extend(self._notice_items())
         items.extend(self._env_items())
-        for kind, text, question, resolve in self.ssh_attention():
-            items.append(AttentionItem(kind, text, question, resolve))
+        items.extend(self.ssh_attention())
         monitoring = self.monitoring_item()
         if monitoring:
             items.append(monitoring)

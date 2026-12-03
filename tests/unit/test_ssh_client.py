@@ -218,8 +218,8 @@ def test_legacy_hosts_fill_only_gaps(tmp_path, monkeypatch, fake_bw):
     legacy = (home / ".ssh/config.d/90-legacy").read_text()
     assert "Host rinkhals" in legacy and "Host nas" not in legacy
     assert "IdentityFile ~/.ssh/id_ed25519" in legacy
-    [item] = [i for i in machine.ssh_attention() if "replaced" in i[1]]
-    assert "rinkhals" in item[1]
+    [item] = [i for i in machine.ssh_attention() if "replaced" in i.text]
+    assert "rinkhals" in item.text
 
 
 def test_legacy_resolution_moves_and_drops(tmp_path, monkeypatch, fake_bw):
@@ -310,7 +310,7 @@ def test_local_block_is_carried_and_listed(tmp_path, monkeypatch, fake_bw):
     text = path.read_text()
     assert text.index("local only") < text.index("Host test-vm")
     assert "test-vm" not in note_text(store)
-    assert any("test-vm" in item[1] for item in machine.ssh_attention())
+    assert any("test-vm" in item.text for item in machine.ssh_attention())
     # a second run keeps it exactly once
     machine.pull_ssh_host_list()
     assert path.read_text().count("Host test-vm") == 1
@@ -354,7 +354,7 @@ def test_failed_write_keeps_block_local(tmp_path, monkeypatch, fake_bw):
     monkeypatch.setattr(machine, "_add_to_bitwarden", lambda *_a: False)
     machine.pull_ssh_host_list()
     assert "local only" in path.read_text()
-    assert any("test-vm" in item[1] for item in machine.ssh_attention())
+    assert any("test-vm" in item.text for item in machine.ssh_attention())
 
 
 # --- repository key files -------------------------------------------------------------
@@ -383,8 +383,8 @@ def test_unpushed_key_files_item(tmp_path, monkeypatch, fake_bw):
         tmp_path, monkeypatch, fake_bw, git=True
     )
     (repo / "machine/ssh_host_keys/nas.pub").write_text("ssh-ed25519 AAAAnas nas\n")
-    [item] = [i for i in machine.ssh_attention() if "not pushed" in i[1]]
-    assert "machine/ssh_host_keys/nas.pub" in item[1]
+    [item] = [i for i in machine.ssh_attention() if "not pushed" in i.text]
+    assert "machine/ssh_host_keys/nas.pub" in item.text
 
 
 # --- known hosts and gateways --------------------------------------------------------
@@ -429,7 +429,7 @@ def test_second_home_gateway_item_and_cleanup(tmp_path, monkeypatch, fake_bw):
         "cc": {"state": "away", "seen": 3},
     }))  # fmt: skip
     assert machine.old_home_gateways() == ["aa"]
-    assert any("home gateway" in i[1] for i in machine.ssh_attention())
+    assert any("home gateway" in i.text for i in machine.ssh_attention())
     monkeypatch.setattr(cli.system, "choose", lambda _t, choices, d: d)
     machine.resolve_home_gateways()
     assert set(json.loads(cache.read_text())) == {"bb", "cc"}

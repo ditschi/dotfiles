@@ -9,6 +9,15 @@ User-space tools for every host (`fzf`, `zoxide`, `eza`, `fd`, `starship`, `jq`,
 OpenSpec and the fonts come from the feature groups (`home/<group>/.config/mise/conf.d/`). Versions are pinned in `home/core/.config/mise/mise.lock`
 and `locks/` next to it; regenerate them with
 `mise lock --global --platform linux-x64,linux-arm64` after a fragment change.
+Newer releases arrive by pull request: the workflow `mise-lock` (`.github/workflows/mise-lock.yml`,
+Mondays 05:00 UTC or started by hand) runs the same command with
+`--bump --minimum-release-age 3d` for the fragments of every group, so `latest` and `lts`
+move to releases that are at least 3 days old, and opens or updates the pull request
+`mise: update locked tool versions` from the branch `mise-lock-update`. Exact versions stay:
+`bitwarden = "2026.8.0"` is held there because newer `bw` fails against the Vaultwarden server.
+The owner merges the pull request; hosts install the new versions on their next `machine update`.
+A hand-made `mise lock` stays possible; `scripts/mise-ci-config <scratch-dir>` prints the
+`MISE_*` settings of a scratch config with every group's fragment, whose lock links into the checkout.
 A `pipx:` tool names one Python minor (`{ version = "latest", python = "3.14" }`), so
 its uv lock pins dependencies only for that Python; mise installs its own CPython for
 it, and `python3` on `PATH` stays the system one.

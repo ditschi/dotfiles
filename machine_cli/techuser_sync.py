@@ -1,7 +1,5 @@
 """Technical-user passwords: Azure Key Vault is the source, Bitwarden follows (spec techuser-password-sync)."""
 
-# aihealth: disable=primitive_obsession -- user names, vaults, secrets and flags are plain strings, dicts and bools
-
 from __future__ import annotations
 
 import os
@@ -9,7 +7,7 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, NamedTuple, Optional, Tuple
 
 from . import system
 from .core import log, warn
@@ -34,6 +32,17 @@ SECRET_PROBLEMS = {
 }
 
 
+class VaultSecret(NamedTuple):
+    """Where a technical user's password lives in Azure Key Vault."""
+
+    vault: str
+    secret: str
+
+    @property
+    def url(self) -> str:
+        return f"https://{self.vault}.vault.azure.net/secrets/{self.secret}"
+
+
 def _value_from_file(path: Path, value: Optional[str]) -> Optional[str]:
     """`value` after the assignments of AZKV_TECHUSERS in the env file `path`."""
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -47,12 +56,12 @@ def _value_from_file(path: Path, value: Optional[str]) -> Optional[str]:
     return value
 
 
-def _parse_mapping(value: str) -> Dict[str, Tuple[str, str]]:
-    mapping: Dict[str, Tuple[str, str]] = {}
+def _parse_mapping(value: str) -> Dict[str, VaultSecret]:
+    mapping: Dict[str, VaultSecret] = {}
     for entry in value.split():
         match = ENTRY.match(entry)
         if match:
-            mapping[match.group(1)] = (match.group(2), match.group(3))
+            mapping[match.group(1)] = VaultSecret(match.group(2), match.group(3))
         else:
             warn(
                 f"{TECHUSERS_KEY}: ignoring '{entry.split('=')[0]}', expected user=vault/secret"
@@ -75,8 +84,8 @@ class TechuserSyncMixin:
     def azure_notice_path(self) -> Path:
         return self.state_dir / "azure-state"
 
-    def techuser_mapping(self) -> Dict[str, Tuple[str, str]]:
-        """user -> (vault, secret) from AZKV_TECHUSERS.
+    def techuser_mapping(self) -> Dict[str, VaultSecret]:
+        """user -> Key Vault secret from AZKV_TECHUSERS.
 
         The env files win, because env pull has just written them; the process
         environment counts only when no file sets the key. Nothing is executed."""
@@ -90,7 +99,7 @@ class TechuserSyncMixin:
             value = os.environ.get(TECHUSERS_KEY, "").replace('"', "").replace("'", "")
         return _parse_mapping(value)
 
-    def keyvault_secret(self, vault: str, secret: str) -> Tuple[Optional[str], str]:
+    def keyvault_secret(self, ref: VaultSecret) -> Tuple[Optional[str], str]:
         """(password, "") or (None, reason); reason "login" means az or the vault is out of reach."""
         try:
             result = subprocess.run(
@@ -100,7 +109,7 @@ class TechuserSyncMixin:
                     "secret",
                     "show",
                     "--id",
-                    f"https://{vault}.vault.azure.net/secrets/{secret}",
+                    ref.url,
                     "--query",
                     "value",
                     "-o",
@@ -181,7 +190,7 @@ class TechuserSyncMixin:
         return 1 if failed and interactive else 0
 
     def _techuser_preflight(
-        self, users: Dict[str, Tuple[str, str]], interactive: bool, login: bool
+        self, users: Dict[str, VaultSecret], interactive: bool, login: bool
     ) -> Optional[int]:
         """The exit code when there is nothing to sync or a tool is missing, else None."""
         if not users:
@@ -198,23 +207,23 @@ class TechuserSyncMixin:
         return None
 
     def _sync_techuser_users(
-        self, users: Dict[str, Tuple[str, str]]
+        self, users: Dict[str, VaultSecret]
     ) -> Optional[Dict[str, int]]:
         """Counts per outcome, or None when az or the vault is out of reach."""
         counts = {"updated": 0, "equal": 0, "failed": 0}
-        for user, (vault, secret) in users.items():
-            password, reason = self.keyvault_secret(vault, secret)
+        for user, ref in users.items():
+            password, reason = self.keyvault_secret(ref)
             if password is not None:
                 counts[self._sync_techuser_item(user, password)] += 1
             elif reason == "login":
                 self.record_azure_notice()
                 warn(
                     "technical user passwords not synced: az is not logged in or "
-                    f"{vault} is not reachable (listed in machine attention)"
+                    f"{ref.vault} is not reachable (listed in machine attention)"
                 )
                 return None
             else:
-                warn(f"{user}: Key Vault {vault}: {reason}")
+                warn(f"{user}: Key Vault {ref.vault}: {reason}")
                 counts["failed"] += 1
         return counts
 

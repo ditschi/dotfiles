@@ -57,7 +57,7 @@
 - [x] 7.1 `pytest tests/unit -q` (shared test and validation config and `machine_cli` core change) — 1476 passed on main 4cd9e84 plus the closing docs, 2026-12-03
 - [x] 7.2 `pre-commit run --files <changed paths>` including the new untracked files, then `pre-commit run --all-files` because the hook configuration changes — all files clean, 2026-12-03
 - [x] 7.3 `openspec validate code-health --strict` — valid
-- [x] 7.4 Review the branch diff against main with a fresh reviewer (`/code-review` or a review subagent) and fix the findings — every refactoring PR reviewed before merge; the closing docs fact-checked, five unsupported claims softened or removed
+- [x] 7.4 Review the branch diff against main with a fresh reviewer (`/code-review` or a review subagent) and fix the findings — the closing docs and the spec sync reviewed by fresh reviewers; unsupported claims softened or removed
 
 ## Workflow follow-up
 

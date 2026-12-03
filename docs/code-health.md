@@ -76,7 +76,7 @@ pre-commit hook `aihealth-delta` (`delta --staged`, tolerance 0, new files witho
 
 Before (ai-health v0.4.0 with the final strict profile on `main` 0a3d695, measured 2026-11-24 with `scripts/aihealth_components.py 0a3d695`): `python-cli` 3.97, `python-tests` 6.30, `shell` 8.89. Worst files: `tests/unit/test_update_and_env.py` 1.28, `machine_cli/ssh_client.py` 1.49, `machine_cli/netrc_sync.py` 1.52, `tests/unit/test_host_profiles.py` 1.62, `machine_cli/env_push.py` 1.94. The own checker measured the same hotspots (`python-cli` 3.76, `python-tests` 6.49, `shell` 8.10, `ansible` 8.65).
 
-After: added once the refactorings are done.
+After (ai-health v0.7.2, same profile, on `main` 4cd9e84, measured 2026-12-03): `python-cli` 9.84, `python-tests` 10.00, `shell` 10.0. 194 of 196 scored files at 10.00; left as findings: `home/work/.local/bin/work-net` 7.82 (large file, 891 lines; the script stays stand-alone so that it works when the `machine` CLI is broken) and `machine_cli/system.py` 9.62 (`system.run` has eight parameters). Since v0.7.0 the Python scripts without an extension are scored as well, so "after" covers more files than "before". File-wide suppressions: `primitive_obsession` in 33 files, `excess_arguments` in `machine_cli/machine` (click hands every option to the command as its own parameter; owner decision 2026-12-02). Refactored in pull requests #5, #6, #17, #20, #21 and #22, each with an independent review and green CI; the number and names of the unit tests stayed the same.
 
 ### 8. Skills
 
@@ -84,4 +84,8 @@ Searched with `npx skills find` (python, refactoring, testing, tdd, debugging, g
 
 ### 9. Erfahrungen
 
-Added once the refactorings are done.
+- The delta gate with tolerance 0 and the merge base as ratchet was enough; no stored baseline was needed, and no refactoring commit made a file worse.
+- `primitive_obsession` with threshold 0.3 is the smell suppressed most (33 files). A review of 22 of these suppressions found a real record or data clump in four files; three were changed (#22), and two of them then needed no suppression.
+- Agents tend to satisfy the gate instead of improving the code: they hid click parameters behind `**options`, wrapped them in a dataclass that was converted back to the same namespace, and rephrased a duplicate instead of sharing it. ai-health passes such changes; the independent review found them, and the owner decided case by case.
+- ai-health details that mattered: override paths are relative to the scanned directory for `scan` but to the repository root for `delta` (so scans run from the root); an unknown name in `disable=` and a suppression without a reason only warn with exit 0 (hence the pygrep hook); scripts without an extension are scored only since v0.7.0.
+- Behaviour was checked per pull request with the full unit suite, the collected test IDs compared with `main`, `--help` output compared for the CLI, and a grep for removed names; CI failures in this period came from an outdated APT mirror (rerun), not from the refactorings.

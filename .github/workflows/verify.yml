@@ -11,6 +11,7 @@ jobs:
     outputs:
       ansible: ${{ steps.filter.outputs.ansible }}
       hosts: ${{ steps.filter.outputs.hosts }}
+      mise: ${{ steps.filter.outputs.mise }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -28,6 +29,58 @@ jobs:
               - 'machine_cli/**'
               - 'tests/integration/test_host_yaml_install.py'
               - 'tests/unit/test_host_profiles.py'
+            mise:
+              - 'home/*/.config/mise/**'
+              - 'scripts/mise-ci-config'
+              - 'bootstrap'
+              - '.github/workflows/verify.yml'
+
+  mise-tools:
+    needs: changes
+    if: needs.changes.outputs.mise == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scratch mise config with every group fragment
+        run: scripts/mise-ci-config "$RUNNER_TEMP/mise" >> "$GITHUB_ENV"
+      - name: Install mise (version from bootstrap)
+        run: |
+          case "$(uname -m)" in
+              x86_64) arch=x64 ;;
+              aarch64) arch=arm64 ;;
+              *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+          esac
+          asset="mise-v${MISE_VERSION}-linux-${arch}.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/$asset" \
+              -O "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/SHASUMS256.txt"
+          awk -v asset="./$asset" '$2 == asset' SHASUMS256.txt | sha256sum -c -
+          tar -xzf "$asset"
+          echo "$RUNNER_TEMP/mise/bin" >> "$GITHUB_PATH"
+      - name: Install every locked tool
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          MISE_LOCKED: "1" # a tool missing from the lock fails instead of resolving
+        run: |
+          mise install
+          mise ls --current --json > "$RUNNER_TEMP/tools.json"
+          python3 - "$RUNNER_TEMP/tools.json" <<'PY'
+          import json, sys
+          tools = json.load(open(sys.argv[1]))
+          missing = [f"{tool}@{v.get('version')}" for tool, versions in tools.items()
+                     for v in versions if not v.get("installed")]
+          print(f"{len(tools)} tools checked")
+          sys.exit(f"not installed: {missing}" if missing or not tools else 0)
+          PY
 
   unit:
     runs-on: ubuntu-latest

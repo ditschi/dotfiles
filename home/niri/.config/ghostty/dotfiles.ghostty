@@ -6,6 +6,9 @@
 quick-terminal-position = top
 quick-terminal-size = 45%, 85%
 quick-terminal-autohide = true
+# Open on the screen under the mouse: the default `main` means the first monitor GDK
+# reports, which with an external monitor is that one (hidden behind wl-mirror when mirroring).
+quick-terminal-screen = mouse
 
 # ssh: install Ghostty's terminfo on the remote host on first login, else fall back to
 # TERM=xterm-256color (without it zsh-autosuggestions leaves garbage on hosts that do

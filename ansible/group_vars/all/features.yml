@@ -106,8 +106,8 @@ feature_table:
     server: excluded
     container: excluded
   touch-device:
-    help: GNOME touch extensions (TouchUp, Screen Rotate)
-    groups: [gnome-extensions]
+    help: GNOME touch extensions (TouchUp, Screen Rotate); niri swipe gestures and rotation in tablet mode
+    groups: [gnome-extensions, niri-touch]
     desktop: optional
     server: excluded
     container: excluded

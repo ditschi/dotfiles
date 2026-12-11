@@ -1,0 +1,15 @@
+---
+- name: Reload udev rules
+  ansible.builtin.command: udevadm control --reload-rules
+  changed_when: true
+  when: machine_manage_services | bool
+  listen: Apply touchscreen access
+
+# Only touchscreens, so other input devices are not re-triggered.
+- name: Trigger touchscreens
+  ansible.builtin.command: >-
+    udevadm trigger --action=change --subsystem-match=input
+    --property-match=ID_INPUT_TOUCHSCREEN=1
+  changed_when: true
+  when: machine_manage_services | bool
+  listen: Apply touchscreen access

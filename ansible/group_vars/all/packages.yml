@@ -58,6 +58,9 @@ packages_by_feature:
     - evtest
     - python3-evdev
     - python3-psutil
+  # Touchscreen swipe gestures in the niri session (home/niri-touch)
+  touch-device:
+    - lisgd
   # Laptops only (tasks/resolve_packages.yml drops it elsewhere)
   power-profile-switch:
     - power-profiles-daemon

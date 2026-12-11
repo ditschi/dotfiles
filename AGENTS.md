@@ -20,6 +20,7 @@ Dotfiles + machine setup (mise dotfile groups, `machine` CLI, Ansible). Start wi
 - Run `pytest tests/unit -q` when impact is broad or uncertain, shared infrastructure or cross-module contracts change, test configuration changes, or focused failures suggest wider effects. If suitable coverage cannot be identified confidently, default to the full unit suite.
 - Run affected integration tests when behavior crosses deployment or system boundaries; for Ansible changes also run `ansible-lint ansible/*.yml`. See Readme "Tests" for Docker/APT tests.
 - Record commands, results and why the selection covers the change. Rerun after relevant edits, not merely because another workflow step started.
+- Change behaviour test-first: write a test at the module's public interface, see it fail for the expected reason, make it pass, then refactor with the suite green. Choose the seams yourself and name them with a one-line reason in the summary; do not wait for approval. Skip test-first only for changes without testable behaviour (docs, config wiring) and say so.
 
 ## Code health
 
@@ -34,6 +35,7 @@ Dotfiles + machine setup (mise dotfile groups, `machine` CLI, Ansible). Start wi
 - Do not invent motivations. Only the owner confirms the reason for a decision; put hypotheses under Open Questions or Assumptions.
 - Investigations in a design.md and in `openspec/investigations/` are unknowns, not permission to remove behaviour.
 - When a change alters documented behaviour, update the spec through an OpenSpec change.
+- When a skill suggests `GLOSSARY.md` or ADRs under `docs/adr/`, record terms and decisions in an OpenSpec change (design.md, specs) instead.
 
 ## Existing host setups
 

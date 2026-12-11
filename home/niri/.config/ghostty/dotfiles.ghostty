@@ -10,11 +10,12 @@ quick-terminal-autohide = true
 # reports, which with an external monitor is that one (hidden behind wl-mirror when mirroring).
 quick-terminal-screen = mouse
 
-# ssh: install Ghostty's terminfo on the remote host on first login, else fall back to
-# TERM=xterm-256color (without it zsh-autosuggestions leaves garbage on hosts that do
-# not know xterm-ghostty). A list here replaces DMS's whole list, so it repeats DMS's
-# cursor/sudo/title choice.
-shell-integration-features = no-cursor,sudo,title,ssh-env,ssh-terminfo
+# ssh: TERM=xterm-256color on the remote host (hosts without the xterm-ghostty terminfo
+# refuse the login or zsh-autosuggestions leaves garbage). No ssh-terminfo: Ghostty caches
+# an install per host and keeps sending xterm-ghostty after the host loses it (HAOS app
+# update, rebuilt container or VM). A list here replaces DMS's whole list, so it repeats
+# DMS's cursor/sudo/title choice.
+shell-integration-features = no-cursor,sudo,title,ssh-env
 
 # Selecting text copies it to the primary selection (middle-click paste); DMS sets false.
 copy-on-select = true

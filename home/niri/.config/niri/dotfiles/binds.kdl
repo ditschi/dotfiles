@@ -5,4 +5,7 @@ binds {
     F12 hotkey-overlay-title="Drop-down terminal" { spawn "ghostty" "+toggle-quick-terminal"; }
     // Default file manager for folders, in the home directory.
     Mod+E hotkey-overlay-title="File manager" { spawn-sh "xdg-open ~"; }
+    // Display key (ThinkPad Fn+F7 sends Super+P): niriDS selector, which also offers Mirror.
+    Mod+P hotkey-overlay-title="Display profiles" { spawn "dms" "ipc" "call" "niriDS" "toggle"; }
+    XF86Display hotkey-overlay-title="Display profiles" { spawn "dms" "ipc" "call" "niriDS" "toggle"; }
 }

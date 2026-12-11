@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -252,3 +253,72 @@ def test_failing_dms_setup_fails_the_step(host, monkeypatch):
     monkeypatch.setattr(nc.system, "run", run)
     with pytest.raises(subprocess.CalledProcessError):
         machine.run_niri_config()
+
+
+def _gesture_unit(home):
+    unit = home / nc.SYSTEMD_USER / nc.TOUCH_GESTURES
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text("[Service]\n")
+    return unit
+
+
+def test_gesture_unit_is_wanted_by_niri_once(host, tmp_path, messages):
+    machine, calls = host
+    _profile(machine, ["niri", "touch-device"])
+    _gesture_unit(tmp_path)
+
+    machine.run_niri_config()
+    machine.run_niri_config()
+
+    link = tmp_path / nc.TOUCH_GESTURES_FOR_NIRI
+    assert link.is_symlink() and link.resolve() == (
+        tmp_path / nc.SYSTEMD_USER / nc.TOUCH_GESTURES
+    )
+    assert sum(nc.TOUCH_GESTURES in m for m in messages) == 1
+
+
+def test_stale_gesture_link_is_removed(host, tmp_path, messages):
+    machine, _calls = host
+    _profile(machine, ["niri"])
+    link = tmp_path / nc.TOUCH_GESTURES_FOR_NIRI
+    link.parent.mkdir(parents=True)
+    link.symlink_to(f"../{nc.TOUCH_GESTURES}")
+
+    machine.run_niri_config()
+
+    assert not os.path.lexists(link)
+    assert any("no longer wanted" in m for m in messages)
+
+
+def test_gesture_link_change_reloads_the_user_manager(host, tmp_path, monkeypatch):
+    machine, calls = host
+    _profile(machine, ["niri", "touch-device"])
+    _gesture_unit(tmp_path)
+    monkeypatch.setattr(nc.system, "have", lambda name: name in ("dms", "systemctl"))
+
+    machine.run_niri_config()
+    machine.run_niri_config()
+
+    assert calls.count(["systemctl", "--user", "daemon-reload"]) == 1
+
+
+def test_gesture_link_without_dms(host, tmp_path, monkeypatch):
+    machine, calls = host
+    _profile(machine, ["niri", "touch-device"])
+    _gesture_unit(tmp_path)
+    monkeypatch.setattr(nc.system, "have", lambda name: False)
+
+    machine.run_niri_config()
+
+    assert calls == []
+    assert (tmp_path / nc.TOUCH_GESTURES_FOR_NIRI).is_symlink()
+
+
+def test_no_gesture_link_without_niri(host, tmp_path):
+    machine, _calls = host
+    _profile(machine, ["touch-device"])
+    _gesture_unit(tmp_path)
+
+    machine.run_niri_config()
+
+    assert not os.path.lexists(tmp_path / nc.TOUCH_GESTURES_FOR_NIRI)

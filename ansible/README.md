@@ -23,6 +23,7 @@ Public SSH keys for `ssh_allow_from`: `../machine/ssh_keys/<name>.pub`
 | `monitoring` | `monitoring` |
 | `sshd_home` | `sshd-home` — authorized_keys (removes legacy Port 5115) |
 | `stylus_touch_guard` | `stylus-touch-guard` |
+| `touch_device` | `touch-device` — udev `uaccess` on touchscreens, so `lisgd` runs in the niri session without the group `input` |
 | `lid_switch` | `lid-switch` on detected laptops — closing the lid does nothing |
 | `power_profile_switch` | `power-profile-switch` on detected laptops — performance on AC, balanced on battery |
 | `battery_charge_limit` | `battery-charge-limit` on detected laptops — 75/80 %, `battery-charge` command |

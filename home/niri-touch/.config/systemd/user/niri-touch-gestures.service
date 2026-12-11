@@ -1,0 +1,12 @@
+# Touchscreen swipe gestures in the niri session (feature touch-device). niri.service wants
+# it through a link that `machine` creates, so it never starts in GNOME or COSMIC; BindsTo
+# stops it with niri and keeps a late restart from niri-touch-rotate from starting it alone.
+[Unit]
+Description=Touchscreen swipe gestures for niri (lisgd)
+BindsTo=niri.service
+After=niri.service
+
+[Service]
+ExecStart=%h/.local/bin/niri-touch-gestures
+Restart=on-failure
+RestartSec=2

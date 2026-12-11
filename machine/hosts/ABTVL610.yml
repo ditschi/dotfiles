@@ -1,0 +1,8 @@
+---
+context: work
+device: server
+features:
+  - zsh-full
+  - copilot-cli
+  - opencode
+ssh_allow_from: []

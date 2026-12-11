@@ -158,6 +158,13 @@ def test_gnome_extensions_group_for_gnome_and_touch_device():
     assert "gnome-extensions" not in features.dotfile_groups("private", "desktop", [])
 
 
+def test_touch_device_selects_niri_touch_group():
+    assert "niri-touch" in features.dotfile_groups(
+        "private", "desktop", ["touch-device"]
+    )
+    assert "niri-touch" not in features.dotfile_groups("private", "desktop", ["niri"])
+
+
 def test_dotfile_groups_from_table():
     groups = features.dotfile_groups(
         "private", "desktop", ["thunderbird", "claude-code", "copilot-cli"]

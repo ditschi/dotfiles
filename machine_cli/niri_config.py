@@ -1,4 +1,5 @@
-"""niri session with DMS: one-time `dms setup`, the include lines for the dotfile group niri.
+"""niri session with DMS: one-time `dms setup`, the include lines for the dotfile group niri,
+and the units that start with niri (dms.service, the touch gestures of the group niri-touch).
 
 Runs after Ansible (which installs niri, dms and ghostty), in `machine setup` and
 `machine update`, as the step `niri config`. DMS keeps its own config files; this step
@@ -44,6 +45,9 @@ DMS_SETUP = [
     "--skip-existing",
 ]
 DMS_ENABLE = ["dms", "systemd", "enable", "--compositor", "niri"]
+# Linked by the dotfile group niri-touch (feature touch-device); runs only with niri.
+TOUCH_GESTURES = "niri-touch-gestures.service"
+TOUCH_GESTURES_FOR_NIRI = SYSTEMD_USER / "niri.service.wants" / TOUCH_GESTURES
 
 
 def _has_line(path: Path, pattern: re.Pattern) -> bool:
@@ -71,7 +75,10 @@ class NiriConfigMixin:
             self.current_context(),
             self.current_device(),
         )
-        if FEATURE not in features or not system.have("dms"):
+        if FEATURE not in features:
+            return
+        self.ensure_touch_gestures_for_niri()
+        if not system.have("dms"):
             return
         niri_config = self.home / NIRI_CONFIG
         if not niri_config.exists():
@@ -122,4 +129,22 @@ class NiriConfigMixin:
                 "niri: dms.service is enabled globally for graphical-session.target, so it "
                 "also starts in GNOME and COSMIC; Ansible (feature niri) disables it, or: "
                 "sudo systemctl --global disable dms.service"
+            )
+
+    def ensure_touch_gestures_for_niri(self) -> None:
+        """Make niri.service want the gesture unit while the group niri-touch links it."""
+        link = self.home / TOUCH_GESTURES_FOR_NIRI
+        linked = os.path.lexists(link)
+        if (self.home / SYSTEMD_USER / TOUCH_GESTURES).exists() == linked:
+            return
+        if linked:
+            link.unlink()
+            log(f"niri: {TOUCH_GESTURES} is no longer wanted by niri.service")
+        else:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(Path("..") / TOUCH_GESTURES)
+            log(f"niri: {TOUCH_GESTURES} starts with the niri session")
+        if system.have("systemctl"):
+            system.run(
+                ["systemctl", "--user", "daemon-reload"], check=False, capture=True
             )

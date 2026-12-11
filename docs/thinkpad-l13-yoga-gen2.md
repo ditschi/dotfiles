@@ -11,6 +11,7 @@ Notes for model 20VK (i5-1135G7, Tiger Lake), plus what sets it up. Apply with `
 | zram swap | feature `zram-swap` | `zram_swap` |
 | Swap file of RAM + 2 GiB, oomd limits, Claude app throttle | feature `memory-headroom` | `memory_headroom` |
 | Touch extensions | feature `touch-device` | `machine` (no root, `gext` from mise) |
+| niri touch gestures, rotation in tablet mode | feature `touch-device` | `touch_device` (touchscreen access), `machine` (dotfile group `niri-touch`) |
 
 The laptop features are preselected on every desktop and applied only when Ansible detects a
 laptop; any other laptop gets them too. Only the first row is specific to this model.
@@ -114,7 +115,7 @@ zramctl
   by finger or pen. Chromium and Electron apps only report text fields when started with
   `--enable-wayland-ime`.
   Status: `systemctl --user status tablet-osk`.
-- **Rotation**: automatic through `iio-sensor-proxy`.
+- **Rotation**: automatic through `iio-sensor-proxy` in GNOME; in niri see below.
 
 ### Touch extensions (feature `touch-device`)
 
@@ -145,6 +146,28 @@ Extensions that are already installed are only enabled.
 
 Not installed: *GJS OSK* (a separate, more compact keyboard with Ctrl, Alt and arrows). It
 replaces the built-in keyboard, so TouchUp's keyboard features would not apply to it.
+
+### niri touch gestures and rotation (feature `touch-device`)
+
+Only in the niri session; GNOME and COSMIC are not affected.
+
+- **Swipes** on the touchscreen (`lisgd`, user service `niri-touch-gestures`, started with
+  `niri.service`): three fingers left or right focus the column to the right or left, three
+  fingers up or down the workspace below or above, four fingers up toggle the overview. The
+  touches also reach the window under the fingers. While the pen is near the screen,
+  `stylus-touch-guard` holds the touchscreen and gestures do not work.
+- **Rotation** only in tablet mode: folding starts `niri-touch-rotate`
+  (`~/.config/niri/dotfiles/touch.kdl`), which follows the accelerometer, turns the built-in
+  display (`niri msg output eDP-1 transform …`) and restarts the gestures turned to match, so a
+  swipe to the left stays a swipe to the left as seen. Unfolding turns the display back to
+  landscape. External displays are not rotated. Touch and pen land where they touch.
+- Not checked yet: after a login while folded, rotation may only start with the next fold.
+- `lisgd` reads the touchscreen through a udev `uaccess` rule (role `touch_device`), so the
+  user does not need the group `input`.
+- Debugging: `journalctl --user -u niri-touch-gestures -u niri-touch-rotate`,
+  `systemctl --user status niri-touch-gestures`, `monitor-sensor --accel`,
+  `getfacl /dev/input/by-id/usb-Wacom_Co._Ltd._Pen_and_multitouch_sensor-event-if00`.
+  `lisgd` has no shell completion.
 
 ## Pen
 

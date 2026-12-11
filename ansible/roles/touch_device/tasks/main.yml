@@ -1,0 +1,10 @@
+---
+- name: Give the seat user access to touchscreens
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/70-touchscreen-uaccess.rules
+    mode: "0644"
+    content: |
+      # Managed by ansible roles/touch_device: logind grants the active seat user
+      # read+write on touchscreens (lisgd in the niri session). Must sort before 73-seat-late.rules.
+      SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", TAG+="uaccess"
+  notify: Apply touchscreen access

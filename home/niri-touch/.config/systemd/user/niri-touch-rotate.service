@@ -1,0 +1,10 @@
+# Rotates the built-in display with the accelerometer while in tablet mode (feature
+# touch-device). Started and stopped by niri's switch-events in ~/.config/niri/dotfiles/touch.kdl;
+# stopping it turns the display back to normal. No [Install]: nothing else starts it.
+[Unit]
+Description=Rotate the built-in display in tablet mode (niri)
+BindsTo=niri.service
+After=niri.service
+
+[Service]
+ExecStart=%h/.local/bin/niri-touch-rotate

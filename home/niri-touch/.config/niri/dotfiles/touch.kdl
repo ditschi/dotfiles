@@ -1,0 +1,18 @@
+// Touchscreen and tablet mode (dotfile group niri-touch, feature touch-device).
+// Included optionally from ../dotfiles.kdl, so hosts without the group read nothing.
+
+// niri turns touch with the output transform by itself; the pen needs the mapping to land
+// where it touches on a rotated display. niri has no wildcard here: the panel of the L13
+// is eDP-1 (niri-touch-rotate picks any eDP* output).
+input {
+    tablet {
+        map-to-output "eDP-1"
+    }
+}
+
+// The display follows the accelerometer only in tablet mode; stopping the service turns
+// it back to normal.
+switch-events {
+    tablet-mode-on { spawn "systemctl" "--user" "start" "niri-touch-rotate.service"; }
+    tablet-mode-off { spawn "systemctl" "--user" "stop" "niri-touch-rotate.service"; }
+}

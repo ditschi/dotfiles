@@ -10,7 +10,7 @@
 ## 2. Verification
 
 - [x] 2.1 On the L13, check the block against Ghostty 1.4's real integration in a pty: one `_ghostty_precmd` in a fresh shell, `ssh` is a function after `exec zsh -l`
-- [ ] 2.2 Owner: after the update on the L13, reload Ghostty's config, run `exec zsh -l` and `ssh root@homeassistant`; the login opens a shell
+- [x] 2.2 Owner: after the update on the L13, reload Ghostty's config, run `exec zsh -l` and `ssh root@homeassistant`; the login opens a shell
 - [x] 2.3 Run `pre-commit run --files <changed paths>`, `scripts/aihealth delta --config .aihealth.toml` and `openspec validate ghostty-ssh-after-reload --strict`
 
 ## Workflow follow-up

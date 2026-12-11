@@ -45,6 +45,9 @@ root = "home/cosmic"
 [dotfile_groups.niri]
 root = "home/niri"
 
+[dotfile_groups.niri-touch]
+root = "home/niri-touch"
+
 [dotfile_groups.memory-headroom]
 root = "home/memory-headroom"
 

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Run lisgd on the touchscreen with the niri swipe gestures (feature touch-device).
+
+Run by niri-touch-gestures.service in the niri session. Finds the touchscreen through
+udev (ID_INPUT_TOUCHSCREEN=1) and turns the gestures by the orientation niri-touch-rotate
+wrote. Without a touchscreen it exits successfully and does nothing.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+# fingers, lisgd direction, niri action
+GESTURES = (
+    (3, "RL", "focus-column-right"),
+    (3, "LR", "focus-column-left"),
+    (3, "DU", "focus-workspace-down"),
+    (3, "UD", "focus-workspace-up"),
+    (4, "DU", "toggle-overview"),
+)
+
+
+def orientation_file() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "niri-touch-orientation"
+
+
+def touchscreen(input_dir: Path = Path("/dev/input")) -> Optional[Path]:
+    for device in sorted(input_dir.glob("event*")):
+        result = subprocess.run(
+            ["udevadm", "info", "--query=property", f"--name={device}"],
+            capture_output=True,
+            text=True,
+        )
+        if "ID_INPUT_TOUCHSCREEN=1" in result.stdout.splitlines():
+            return device
+    return None
+
+
+def rotating() -> bool:
+    result = subprocess.run(
+        ["systemctl", "--user", "is-active", "--quiet", "niri-touch-rotate.service"]
+    )
+    return result.returncode == 0
+
+
+def orientation() -> str:
+    """The lisgd -o value; a file left from a killed rotation counts only while it runs."""
+    if not rotating():
+        return "0"
+    try:
+        value = orientation_file().read_text().strip()
+    except OSError:
+        return "0"
+    return value if value in ("0", "1", "2", "3") else "0"
+
+
+def lisgd_command(device: Path, turns: str) -> list[str]:
+    command = ["lisgd", "-d", str(device), "-o", turns]
+    for fingers, direction, action in GESTURES:
+        command += ["-g", f"{fingers},{direction},*,*,R,niri msg action {action}"]
+    return command
+
+
+def main() -> int:
+    device = touchscreen()
+    if device is None:
+        print("no touchscreen, no gestures", flush=True)
+        return 0
+    command = lisgd_command(device, orientation())
+    os.execvp(command[0], command)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -163,6 +163,15 @@
     - role: stylus_touch_guard
       when: "'stylus-touch-guard' in machine_features"
 
+- name: Touchscreen access for the seat user (touch devices)
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+  tags: [touch]
+  roles:
+    - role: touch_device
+      when: "'touch-device' in machine_features"
+
 - name: Lid switch (laptops)
   hosts: "{{ target_hosts | default('all') }}"
   become: true

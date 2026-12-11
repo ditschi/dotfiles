@@ -14,3 +14,6 @@
 //   dotfiles/look.kdl    animations, shadows, colors
 
 include "dotfiles/binds.kdl"
+
+// Touchscreen and tablet mode; only on hosts with the group niri-touch (feature touch-device).
+include optional=true "dotfiles/touch.kdl"

@@ -145,6 +145,7 @@ def test_ghostty_settings():
         "quick-terminal-position = top",
         "quick-terminal-size = 45%, 85%",
         "quick-terminal-autohide = true",
+        "quick-terminal-screen = mouse",
         # The whole list: an included list replaces DMS's (cursor/sudo/title kept).
         "shell-integration-features = no-cursor,sudo,title,ssh-env,ssh-terminfo",
         "copy-on-select = true",

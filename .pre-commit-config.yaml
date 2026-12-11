@@ -2,7 +2,7 @@
 default_stages: [pre-commit]
 # Skills installed with `npx skills add` stay byte-identical to their pinned source; skills-lock.json
 # holds commit hashes that detect-secrets mistakes for secrets.
-exclude: ^(\.claude/skills/(refactoring-patterns|python-testing-patterns|systematic-debugging|verification-before-completion|receiving-code-review|writing-for-agents|github-actions-hardening|codebase-design|improve-codebase-architecture|retro|grilling)/|skills-lock\.json$)
+exclude: ^(\.claude/skills/(systematic-debugging|verification-before-completion|writing-for-agents|github-actions-hardening|codebase-design|improve-codebase-architecture|retro|grilling)/|skills-lock\.json$)
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks.git
     rev: v5.0.0

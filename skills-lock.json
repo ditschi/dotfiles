@@ -33,30 +33,6 @@
       "computedHash": "f0820b18426a7d9a6c823a890988ba0ac70bf0fd596d30d7ef07c88558728c23",
       "installMode": "copy"
     },
-    "python-testing-patterns": {
-      "source": "wshobson/agents",
-      "commit": "1eecf4b58eb380ff7ddc258a11c6586381d67b95",
-      "sourceType": "github",
-      "skillPath": "plugins/python-development/skills/python-testing-patterns/SKILL.md",
-      "computedHash": "8113c05a831d4872c9294b0df26a335c09af423ee2e23d8b9b6817b300d96796",
-      "installMode": "copy"
-    },
-    "receiving-code-review": {
-      "source": "obra/superpowers",
-      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
-      "sourceType": "github",
-      "skillPath": "skills/receiving-code-review/SKILL.md",
-      "computedHash": "528d336858d6f7d22cfcb887a249409ce682cb7d37a939cb15a82f2576a35876",
-      "installMode": "copy"
-    },
-    "refactoring-patterns": {
-      "source": "wondelai/skills",
-      "commit": "c37678106e63ef1c5472d848fb3d8b8c5b33fafe",
-      "sourceType": "github",
-      "skillPath": "refactoring-patterns/SKILL.md",
-      "computedHash": "d6b31d50feaf66929da92cb5f8da61af60daf76b6f1e30860d46810a674bdf98",
-      "installMode": "copy"
-    },
     "retro": {
       "source": "mattpocock/skills",
       "commit": "255351f0a1d3a3a1b6fcf87200c1110f5e8c5777",

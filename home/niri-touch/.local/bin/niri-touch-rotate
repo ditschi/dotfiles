@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Rotate the built-in display with the accelerometer in the niri session (feature touch-device).
+
+Run by niri-touch-rotate.service, which niri starts on tablet-mode-on and stops on
+tablet-mode-off (~/.config/niri/dotfiles/touch.kdl). Follows `monitor-sensor --accel`,
+sets the niri transform of the eDP output and restarts niri-touch-gestures.service with
+the matching lisgd orientation, so swipes stay relative to the user's view. When stopped,
+the display goes back to normal.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from typing import Iterable, Optional
+
+# monitor-sensor orientation → (niri transform, lisgd -o), measured on the L13 Yoga Gen 2.
+ORIENTATIONS = {
+    "normal": ("normal", 0),
+    "left-up": ("90", 1),
+    "bottom-up": ("180", 2),
+    "right-up": ("270", 3),
+}
+GESTURES_UNIT = "niri-touch-gestures.service"
+ORIENTATION_RE = re.compile(r"orientation(?: changed)?: ([a-z-]+)")
+
+
+def orientation_file() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "niri-touch-orientation"
+
+
+def orientation_of(line: str) -> Optional[str]:
+    """The orientation a `monitor-sensor --accel` line reports, if any."""
+    match = ORIENTATION_RE.search(line)
+    if match and match.group(1) in ORIENTATIONS:
+        return match.group(1)
+    return None
+
+
+def panel(outputs: dict) -> Optional[str]:
+    """The built-in panel among `niri msg --json outputs`."""
+    return next((name for name in sorted(outputs) if name.startswith("eDP")), None)
+
+
+def apply(orientation: str) -> None:
+    transform, lisgd = ORIENTATIONS[orientation]
+    result = subprocess.run(
+        ["niri", "msg", "--json", "outputs"], capture_output=True, text=True
+    )
+    output = panel(json.loads(result.stdout)) if result.returncode == 0 else None
+    if output is not None:
+        subprocess.run(
+            ["niri", "msg", "output", output, "transform", transform], check=False
+        )
+    orientation_file().write_text(f"{lisgd}\n")
+    # --no-block: at logout the gesture unit is already being stopped with niri.
+    subprocess.run(
+        ["systemctl", "--user", "--no-block", "try-restart", GESTURES_UNIT], check=False
+    )
+
+
+def follow(lines: Iterable[str]) -> Optional[str]:
+    """Apply each new orientation; return the last one applied."""
+    current = None
+    try:
+        for line in lines:
+            orientation = orientation_of(line)
+            if orientation is not None and orientation != current:
+                apply(orientation)
+                current = orientation
+    finally:
+        if current not in (None, "normal"):
+            apply("normal")
+    return current
+
+
+def main() -> int:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    sensor = subprocess.Popen(
+        ["monitor-sensor", "--accel"], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        follow(sensor.stdout or [])
+    finally:
+        sensor.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -64,6 +64,7 @@ rules:
   specs:
     - Keep each requirement to one behavior and under about 500 characters. When a MODIFIED requirement would grow past that or extends an enumerated list, split it into separate requirements or move the items into scenarios instead of appending.
   tasks:
+    - 'Slice the work as tracer bullets: each task group is a narrow vertical path through every layer it touches (code, tests, docs, Ansible) that is verifiable on its own; order groups so the first one proves the whole path end to end. Put preparatory refactoring first. Sequence a wide mechanical change (rename, retyped shared symbol) as expand, migrate in batches, contract, keeping tests green after each group.'
     - 'Choose validation by the "Validation" rules in AGENTS.md and list it in the order it runs: targeted checks for the changed behavior and known consumers, then `pre-commit run --files <changed paths>`, then `openspec validate <change-name> --strict`. Add escalated checks only where those rules call for them.'
     - 'End with a review task only when the change touches shared infrastructure (machine_cli core or update flow, bootstrap, test, validation or pre-commit config, shared Ansible tasks or roles), changes several capabilities, or needed escalated validation: review the branch diff against main with a fresh reviewer (`/review` or a review subagent) and fix findings before archive. Omit it for narrow changes.'
 

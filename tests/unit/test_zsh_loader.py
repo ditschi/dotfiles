@@ -172,3 +172,36 @@ def test_zsh_loader_starts_offline_and_registers_completion(tmp_path: Path):
         "completion zsh",
         "completion zsh",
     ]
+
+
+@pytest.mark.parametrize(
+    ("term", "expected"), [("xterm-ghostty", "function"), ("tmux-256color", "command")]
+)
+def test_zsh_resources_ghostty_integration_after_exec(
+    tmp_path: Path, term: str, expected: str
+):
+    """A zsh started with `exec zsh` in Ghostty gets the `ssh` wrapper back."""
+    zsh = shutil.which("zsh")
+    if not zsh:
+        pytest.skip("zsh is not installed")
+
+    home = tmp_path / "zsh-home"
+    install_zsh_config(home)
+    write_fake_antidote(home)
+    resources = tmp_path / "ghostty"
+    integration = resources / "shell-integration/zsh"
+    integration.mkdir(parents=True)
+    (integration / "ghostty-integration").write_text("ssh() { :; }\n")
+    # As after `exec zsh -l`: Ghostty's variables are inherited, ZDOTDIR no longer
+    # points at Ghostty's injection directory.
+    shell_env = {
+        **unregistered_module_env(home),
+        "TERM": term,
+        "GHOSTTY_RESOURCES_DIR": str(resources),
+        "GHOSTTY_SHELL_FEATURES": "sudo,title,ssh-env",
+    }
+
+    result = run_zsh(zsh, "whence -w ssh", shell_env)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"ssh: {expected}"

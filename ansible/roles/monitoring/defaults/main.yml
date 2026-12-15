@@ -29,7 +29,7 @@ monitoring_smartctl_log_dropin: /etc/systemd/system/telegraf.service.d/smartctl-
 # (fingerprint 24C975CBA61A024EE1B631787C3D57159FC2F927), read by gpgv in its binary
 # form influxdata-archive.gpg. Renovate raises the version (renovate.json).
 # renovate: datasource=github-releases depName=influxdata/telegraf extractVersion=^v(?<version>.+)$
-monitoring_telegraf_version: "1.40.4"
+monitoring_telegraf_version: "1.41.0"
 monitoring_telegraf_url_base: https://dl.influxdata.com/telegraf/releases
 monitoring_telegraf_keyring: influxdata-archive.gpg
 # dpkg architectures InfluxData builds packages for (and the hosts run).

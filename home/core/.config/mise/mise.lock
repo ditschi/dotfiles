@@ -22,13 +22,13 @@ checksum = "sha256:8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353ede
 url = "https://conda.anaconda.org/conda-forge/linux-aarch64/icu-79.1-py313h6ffeb17_0.conda"
 checksum = "sha256:3a9980bb831de258c56d6861fb7bc5aeaadb7cbc143a684b56b1d178dc9a24e9"
 
-[conda-packages.linux-arm64."keyutils-1.6.3-h5bc82ec_1"]
-url = "https://conda.anaconda.org/conda-forge/linux-aarch64/keyutils-1.6.3-h5bc82ec_1.conda"
-checksum = "sha256:3999b1472f1e549a0b766428e2823abf20626aac5314b474c9b76bf6eb679def"
+[conda-packages.linux-arm64."keyutils-1.6.3-h29ee22c_2"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/keyutils-1.6.3-h29ee22c_2.conda"
+checksum = "sha256:6015744c933261aa6586e62267e0de2915da91fb74edcb99e39f56f8a99ad507"
 
-[conda-packages.linux-arm64."krb5-1.22.3-h21943a6_1"]
-url = "https://conda.anaconda.org/conda-forge/linux-aarch64/krb5-1.22.3-h21943a6_1.conda"
-checksum = "sha256:d1f8f4bda0c67522ba81e5b21dfab17f7b05d18557090682e8cbb388f9db7ca9"
+[conda-packages.linux-arm64."krb5-1.22.5-h15aea5c_1"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/krb5-1.22.5-h15aea5c_1.conda"
+checksum = "sha256:7892f90d34e974681533a2ce653bb305aa48b22416a79168bc7ff1e55a0b8bfa"
 
 [conda-packages.linux-arm64."libcurl-8.24.0-h89b859c_0"]
 url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libcurl-8.24.0-h89b859c_0.conda"
@@ -46,13 +46,13 @@ checksum = "sha256:4475f79a020e9ff2a5a0308c48cb2970a25d55c3dd724a97ab28bfac3be6c
 url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libexpat-2.11.0-h4154aff_0.conda"
 checksum = "sha256:7366ffd7532a5b4698267a0b7f1aee3204aa0755d2dd2b0e6109e7e2958c9c57"
 
-[conda-packages.linux-arm64."libgcc-16.2.0-h205dda4_8"]
-url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_8.conda"
-checksum = "sha256:23180b598e71bbd7d6ed41e39255bc22678ad049e456853004339a88ff761dad"
+[conda-packages.linux-arm64."libgcc-16.2.0-h205dda4_9"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgcc-16.2.0-h205dda4_9.conda"
+checksum = "sha256:e1e1e2bc30285429bf9b21b39168d6e9680d60af7d578d057ea521c94b4ccddb"
 
-[conda-packages.linux-arm64."libgomp-16.2.0-h8acb6b2_8"]
-url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_8.conda"
-checksum = "sha256:061bd6bc2573b0fde5132382ebd4dc1a60b37f8124d4f73e96682187e38e05f7"
+[conda-packages.linux-arm64."libgomp-16.2.0-h8acb6b2_9"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libgomp-16.2.0-h8acb6b2_9.conda"
+checksum = "sha256:787e064731d56b8894e04c22bf07e33f80700910ddc9ffba0edcd17b3cd09867"
 
 [conda-packages.linux-arm64."libiconv-1.18-h1ea5142_3"]
 url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libiconv-1.18-h1ea5142_3.conda"
@@ -70,13 +70,13 @@ checksum = "sha256:c70d0b0899cb286f3b7014b211468b162bbf6c3e7c470bbd413e0fdd57f90
 url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libssh2-1.11.1-h82fc6c2_3.conda"
 checksum = "sha256:8ebaacdd5fd527893afb2f2d404e69c8ce5d51fe971efd3ac9dfa1a3da66ec8a"
 
-[conda-packages.linux-arm64."libstdcxx-16.2.0-hef695bb_8"]
-url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libstdcxx-16.2.0-hef695bb_8.conda"
-checksum = "sha256:3ab1c1b2a6ad2f78de01ac978846fc61afb2c3c945dd7030b8a3d60d4f7213d1"
+[conda-packages.linux-arm64."libstdcxx-16.2.0-hef695bb_9"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libstdcxx-16.2.0-hef695bb_9.conda"
+checksum = "sha256:e2b2e31d52da31f08a3138aeb1cc23aa5abcc08b20769051b812a28d55d27d3b"
 
-[conda-packages.linux-arm64."libxcrypt-4.4.38-h80f16a2_0"]
-url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libxcrypt-4.4.38-h80f16a2_0.conda"
-checksum = "sha256:d3514900e2121972e435f7803763c1843dad6709e48aa02a2b47c4d481f83be7"
+[conda-packages.linux-arm64."libxcrypt-4.5.2-h29ee22c_0"]
+url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libxcrypt-4.5.2-h29ee22c_0.conda"
+checksum = "sha256:4d1bd0f2db3ebe2a618673e6137383171b28bba2cce37da81066f2023eae7dfe"
 
 [conda-packages.linux-arm64."libzlib-1.3.2-hef77f89_4"]
 url = "https://conda.anaconda.org/conda-forge/linux-aarch64/libzlib-1.3.2-hef77f89_4.conda"
@@ -122,13 +122,13 @@ checksum = "sha256:8c104262bf331b14478e36c6cedd63b558d4b7ff96f218742a91878353ede
 url = "https://conda.anaconda.org/conda-forge/linux-64/icu-79.1-py314hb486520_0.conda"
 checksum = "sha256:9a339bedff62e63bb949383edc656956abef1f23663c879f7fcb66a004a18ef9"
 
-[conda-packages.linux-x64."keyutils-1.6.3-h7cc23a3_1"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/keyutils-1.6.3-h7cc23a3_1.conda"
-checksum = "sha256:dd053c96dcb0dcfd59422aefea9d2fe937a190167f34fba7893ec1e10a7e8963"
+[conda-packages.linux-x64."keyutils-1.6.3-hebe6cf0_2"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/keyutils-1.6.3-hebe6cf0_2.conda"
+checksum = "sha256:924dd82710e33c07decb8e767a6ff6c2aaad812c350c8b933def7d90dc5d3e36"
 
-[conda-packages.linux-x64."krb5-1.22.3-hcdfc7bb_1"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/krb5-1.22.3-hcdfc7bb_1.conda"
-checksum = "sha256:371de7877c5bd7298e7aa4c541b8d401166e142de7c21baef8b631e1c53647b5"
+[conda-packages.linux-x64."krb5-1.22.5-h60a1d8a_1"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/krb5-1.22.5-h60a1d8a_1.conda"
+checksum = "sha256:88d3bdc12db7b95dfd5eff2cbe100b46e570633c222b6223e377320c62422a6d"
 
 [conda-packages.linux-x64."libcurl-8.24.0-h4c5f8ca_0"]
 url = "https://conda.anaconda.org/conda-forge/linux-64/libcurl-8.24.0-h4c5f8ca_0.conda"
@@ -146,13 +146,13 @@ checksum = "sha256:e4418f68d01a6307c4431b585c71b584f40189877364e542ee87deb777f5e
 url = "https://conda.anaconda.org/conda-forge/linux-64/libexpat-2.11.0-hd2095e1_0.conda"
 checksum = "sha256:f81a13d80aa62aa6cba1ab54cce5262eea4f2a05979a0c35d0fe979f0ea94600"
 
-[conda-packages.linux-x64."libgcc-16.2.0-ha9f2e26_8"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_8.conda"
-checksum = "sha256:95d27d2942f5fc6e381bfd5e3113476aa67e92a79f74c482685fb423cc114618"
+[conda-packages.linux-x64."libgcc-16.2.0-ha9f2e26_9"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_9.conda"
+checksum = "sha256:3f721811420284f9e13064296a63f5e0125b13773fe1bd4414f4b439e36e4743"
 
-[conda-packages.linux-x64."libgomp-16.2.0-he0feb66_8"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_8.conda"
-checksum = "sha256:66aa3729152f1bad108959d3000dd2bdb21115cf0a126a74c8b063acc8af5edd"
+[conda-packages.linux-x64."libgomp-16.2.0-he0feb66_9"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_9.conda"
+checksum = "sha256:c8d4953ae0ee912dc315af0452a1554dde8d2c3ae41a08c1991da633f68784be"
 
 [conda-packages.linux-x64."libiconv-1.18-h0cb94f2_3"]
 url = "https://conda.anaconda.org/conda-forge/linux-64/libiconv-1.18-h0cb94f2_3.conda"
@@ -170,13 +170,13 @@ checksum = "sha256:7bf9adce5f01cd2dec9d48c8bf48d8d00912b01491973bb1e084fb347f60f
 url = "https://conda.anaconda.org/conda-forge/linux-64/libssh2-1.11.1-h1814cea_3.conda"
 checksum = "sha256:b797f345ab2f93a79650d3ff867564aec7ee1b2b68fe694e07d893aa15f330f1"
 
-[conda-packages.linux-x64."libstdcxx-16.2.0-h934c35e_8"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_8.conda"
-checksum = "sha256:c5b1574a8f1a09ef5bd949726861969e096cd6196e28bb423776156c4dc2a399"
+[conda-packages.linux-x64."libstdcxx-16.2.0-h934c35e_9"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_9.conda"
+checksum = "sha256:5c13463176cf4653ad6012fe91a0aabe76739507f9116494e4de3e946b25e762"
 
-[conda-packages.linux-x64."libxcrypt-4.4.38-h280c20c_0"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/libxcrypt-4.4.38-h280c20c_0.conda"
-checksum = "sha256:f7e9292dd219a6435bbb1223da9586c3e70d66d169c5a92f08db3f2127df04e9"
+[conda-packages.linux-x64."libxcrypt-4.5.2-hebe6cf0_0"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libxcrypt-4.5.2-hebe6cf0_0.conda"
+checksum = "sha256:2f4cd67c89df1bb793a8c93a295426bffd105fe1381332dbf125b90a6ac2e107"
 
 [conda-packages.linux-x64."libzlib-1.3.2-hc0fcb76_4"]
 url = "https://conda.anaconda.org/conda-forge/linux-64/libzlib-1.3.2-hc0fcb76_4.conda"
@@ -250,22 +250,22 @@ conda_deps = [
     "libexpat-2.11.0-h4154aff_0",
     "libzlib-1.3.2-hef77f89_4",
     "openssl-3.6.5-he6ad1d5_0",
-    "libgcc-16.2.0-h205dda4_8",
+    "libgcc-16.2.0-h205dda4_9",
     "libiconv-1.18-h1ea5142_3",
     "perl-5.44.0-1_h5bc82ec_perl5",
-    "libxcrypt-4.4.38-h80f16a2_0",
-    "libpsl-0.23.1-h37fd031_4",
-    "libstdcxx-16.2.0-hef695bb_8",
-    "libssh2-1.11.1-h82fc6c2_3",
-    "krb5-1.22.3-h21943a6_1",
+    "krb5-1.22.5-h15aea5c_1",
     "libedit-3.1.20260512-pl5321hc48eb74_0",
+    "libstdcxx-16.2.0-hef695bb_9",
+    "libpsl-0.23.1-h37fd031_4",
+    "libssh2-1.11.1-h82fc6c2_3",
     "libnghttp2-1.71.0-h0d23a54_1",
     "c-ares-1.34.9-h29ee22c_0",
     "_openmp_mutex-4.5-20_gnu",
-    "libgomp-16.2.0-h8acb6b2_8",
+    "libgomp-16.2.0-h8acb6b2_9",
     "ca-certificates-2026.11.20-hbd8a1cb_0",
     "bzip2-1.0.8-h4777abc_10",
-    "keyutils-1.6.3-h5bc82ec_1",
+    "libxcrypt-4.5.2-h29ee22c_0",
+    "keyutils-1.6.3-h29ee22c_2",
     "libev-4.33-h80f16a2_3",
     "icu-79.1-py313h6ffeb17_0",
     "ncurses-6.6-h2b6f883_1",
@@ -281,41 +281,41 @@ conda_deps = [
     "libcurl-8.24.0-h4c5f8ca_0",
     "zstd-1.6.0-h5c3369b_0",
     "openssl-3.6.5-h781a0a9_0",
-    "libgcc-16.2.0-ha9f2e26_8",
+    "libgcc-16.2.0-ha9f2e26_9",
     "libiconv-1.18-h0cb94f2_3",
     "perl-5.44.0-1_h7cc23a3_perl5",
-    "libxcrypt-4.4.38-h280c20c_0",
-    "libpsl-0.23.1-h7fe8442_4",
-    "libstdcxx-16.2.0-h934c35e_8",
-    "libssh2-1.11.1-h1814cea_3",
-    "krb5-1.22.3-hcdfc7bb_1",
+    "krb5-1.22.5-h60a1d8a_1",
     "libedit-3.1.20260512-pl5321h373387f_0",
+    "libstdcxx-16.2.0-h934c35e_9",
+    "libpsl-0.23.1-h7fe8442_4",
+    "libssh2-1.11.1-h1814cea_3",
     "libnghttp2-1.71.0-hc5e5977_1",
     "c-ares-1.34.9-hebe6cf0_0",
     "_openmp_mutex-4.5-20_gnu",
-    "libgomp-16.2.0-he0feb66_8",
+    "libgomp-16.2.0-he0feb66_9",
     "ca-certificates-2026.11.20-hbd8a1cb_0",
     "bzip2-1.0.8-hda65f42_10",
-    "keyutils-1.6.3-h7cc23a3_1",
+    "libxcrypt-4.5.2-hebe6cf0_0",
+    "keyutils-1.6.3-hebe6cf0_2",
     "libev-4.33-h280c20c_3",
     "icu-79.1-py314hb486520_0",
     "ncurses-6.6-hdb14827_1",
 ]
 
 [[tools.delta]]
-version = "0.23.0"
+version = "0.24.0"
 backend = "aqua:dandavison/delta"
 specifiers = ["latest"]
 
 [tools.delta."platforms.linux-arm64"]
-checksum = "sha256:372f3247b8a53201f254a914afebf168e56428d2bb4a2066c6cdf917c6a2ba21"
-url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/805657477"
+checksum = "sha256:99ee3d12dc6fb5d3c13b6ffbef4f7f877dc98d3479e702afb82c5bf75c9ff736"
+url = "https://github.com/dandavison/delta/releases/download/0.24.0/delta-0.24.0-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/893067465"
 
 [tools.delta."platforms.linux-x64"]
-checksum = "sha256:eca9c305f0164bc51413f68aa0722c5bf9d879881fe006a65464ff4325519f26"
-url = "https://github.com/dandavison/delta/releases/download/0.23.0/delta-0.23.0-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/805654304"
+checksum = "sha256:2d0e5f71999ac1caf4ba8f4261426eebeba589bb9231d16b5c1fb5aefca4e861"
+url = "https://github.com/dandavison/delta/releases/download/0.24.0/delta-0.24.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/dandavison/delta/releases/assets/893066935"
 
 [[tools.eza]]
 version = "0.23.5"
@@ -348,35 +348,35 @@ url = "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64
 url_api = "https://api.github.com/repos/sharkdp/fd/releases/assets/719976301"
 
 [[tools.fzf]]
-version = "0.75.0"
+version = "0.76.0"
 backend = "aqua:junegunn/fzf"
 specifiers = ["latest"]
 
 [tools.fzf."platforms.linux-arm64"]
-checksum = "sha256:bd0717badb6a5620387e014bb94209aac4d9eab6ab77b5348eabb0833aeb4d59"
-url = "https://github.com/junegunn/fzf/releases/download/v0.75.0/fzf-0.75.0-linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/junegunn/fzf/releases/assets/720590838"
+checksum = "sha256:1c392676742a34bbadbfd8d8b5223836016a6da9afdc35e6785e32d57d5e85b4"
+url = "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/junegunn/fzf/releases/assets/879720977"
 
 [tools.fzf."platforms.linux-x64"]
-checksum = "sha256:0d6640f83582d991cf429754baad64b07e3a4e439a6019670f4b91da1314141c"
-url = "https://github.com/junegunn/fzf/releases/download/v0.75.0/fzf-0.75.0-linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/junegunn/fzf/releases/assets/720590794"
+checksum = "sha256:7eb7b8db41cd3d996979cc816e79221613aa841ab895943b4156fca44177d4a5"
+url = "https://github.com/junegunn/fzf/releases/download/v0.76.0/fzf-0.76.0-linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/junegunn/fzf/releases/assets/879721166"
 
 [[tools.gh]]
-version = "2.107.0"
+version = "2.108.0"
 backend = "aqua:cli/cli"
 specifiers = ["latest"]
 
 [tools.gh."platforms.linux-arm64"]
-checksum = "sha256:2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f"
-url = "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/862566910"
+checksum = "sha256:46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/892606301"
 provenance = "github-attestations"
 
 [tools.gh."platforms.linux-x64"]
-checksum = "sha256:3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270"
-url = "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/862566893"
+checksum = "sha256:09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+url = "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/892606262"
 provenance = "github-attestations"
 
 [[tools.git-lfs]]
@@ -430,19 +430,19 @@ url_api = "https://api.github.com/repos/jqlang/jq/releases/assets/453012752"
 provenance = "github-attestations"
 
 [[tools.lazygit]]
-version = "0.67.0"
+version = "0.68.0"
 backend = "aqua:jesseduffield/lazygit"
 specifiers = ["latest"]
 
 [tools.lazygit."platforms.linux-arm64"]
-checksum = "sha256:9d526b51c288110f5bf5d799075ba877705d350ca19537d2b8d8a7c8e5c2b1db"
-url = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/jesseduffield/lazygit/releases/assets/822212792"
+checksum = "sha256:13b33efd07da18bb72728c794aafbcd5a5f6dd21ad427a235e4edf161660ccce"
+url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/jesseduffield/lazygit/releases/assets/870635471"
 
 [tools.lazygit."platforms.linux-x64"]
-checksum = "sha256:0347b058ceccd067f412e6db1a40217a4161fca53663183ffe34d0ac429a3f87"
-url = "https://github.com/jesseduffield/lazygit/releases/download/v0.67.0/lazygit_0.67.0_linux_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/jesseduffield/lazygit/releases/assets/822213003"
+checksum = "sha256:a6d8b2b1e193f5a51cd69d7f33009d38842e57740a38099deb0a2865cd7c58a4"
+url = "https://github.com/jesseduffield/lazygit/releases/download/v0.68.0/lazygit_0.68.0_linux_x86_64.tar.gz"
+url_api = "https://api.github.com/repos/jesseduffield/lazygit/releases/assets/870635625"
 
 [[tools.node]]
 version = "24.24.0"
@@ -458,8 +458,8 @@ checksum = "sha256:dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea
 url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz"
 
 [[tools."npm:@anthropic-ai/claude-code"]]
-version = "2.1.346"
-aube = { path = "locks/npm-anthropic-ai-claude-code/2.1.346~c130a719", digest = "sha256:2fc521948acfeffcaf2bf1259d27200736b2eb77f586416602ff37dfbfe6d3dc" }
+version = "2.1.352"
+aube = { path = "locks/npm-anthropic-ai-claude-code/2.1.352~c130a719", digest = "sha256:b9adb31d6edc49d9f1f74a7996d30f7c772207bd9e5626706f6f0464040fe40b" }
 backend = "npm:@anthropic-ai/claude-code"
 specifiers = ["latest"]
 
@@ -467,14 +467,14 @@ specifiers = ["latest"]
 allow_builds = '["@anthropic-ai/claude-code"]'
 
 [[tools."npm:@fission-ai/openspec"]]
-version = "2.3.0"
-aube = { path = "locks/npm-fission-ai-openspec/2.3.0", digest = "sha256:9195a0eacafa91abdb3e3556fee7991772c390500d9caba08e92e88acc1ec988" }
+version = "2.4.1"
+aube = { path = "locks/npm-fission-ai-openspec/2.4.1", digest = "sha256:8257609cf4a2a31084341d57737e2de2765275ee5fe2db9ec4e5e6ebfcb3d2da" }
 backend = "npm:@fission-ai/openspec"
 specifiers = ["latest"]
 
 [[tools."npm:@github/copilot"]]
-version = "1.0.125"
-aube = { path = "locks/npm-github-copilot/1.0.125", digest = "sha256:4711bbf14339f656bc78116df7661d287cf889ba277ac25ae7893732f38b6f74" }
+version = "1.0.128"
+aube = { path = "locks/npm-github-copilot/1.0.128", digest = "sha256:24e4069b125c42f5e174b270133588cca2089db893fafff4dacc031769b2a2c0" }
 backend = "npm:@github/copilot"
 specifiers = ["latest"]
 
@@ -486,13 +486,13 @@ specifiers = ["latest"]
 
 [[tools."npm:thunderbird-cli-bridge"]]
 version = "1.3.0"
-aube = { path = "locks/npm-thunderbird-cli-bridge/1.3.0", digest = "sha256:7e9e1151fa9c2042cf04899c8c7bf699ebbe70b3c20ab158c8e9db7a582faecc" }
+aube = { path = "locks/npm-thunderbird-cli-bridge/1.3.0", digest = "sha256:8c9f3c0d815290414ee1b030c09c48d068b81d514725fdb72cfb853b9dfe2709" }
 backend = "npm:thunderbird-cli-bridge"
 specifiers = ["latest"]
 
 [[tools.opencode]]
-version = "2.5.1"
-aube = { path = "locks/opencode/2.5.1~009061c2", digest = "sha256:cdef6311b7fdb8e470b127393d6702347b03447a48d2e999d5dee4af9aac70e6" }
+version = "2.6.4"
+aube = { path = "locks/opencode/2.6.4~009061c2", digest = "sha256:f05930c119421708c4dbd71b9a733a41461727ad97c828081f4e815278d2d38b" }
 backend = "npm:@opencode/cli"
 specifiers = ["latest"]
 
@@ -503,7 +503,7 @@ allow_builds = '["@opencode/cli"]'
 version = "0.11.0"
 backend = "pipx:gnome-extensions-cli"
 specifiers = ["latest"]
-uv = { path = "locks/pipx-gnome-extensions-cli/0.11.0~2ec0793d", digest = "sha256:9ea5ea7b6e40d3a55714bcfcce15c0a91a21e852abae164395cc64e89faeb9c4" }
+uv = { path = "locks/pipx-gnome-extensions-cli/0.11.0~2ec0793d", digest = "sha256:d3504e5277d3a907dd349215d421baef56b55a57a81e01dfc155d5377111ff60" }
 
 [tools."pipx:gnome-extensions-cli".options]
 python = "3.14"
@@ -514,13 +514,13 @@ backend = "core:python"
 specifiers = ["3.14"]
 
 [tools.python."platforms.linux-arm64"]
-checksum = "sha256:e3f52f9be7062b915c5c45d3d7f91dd757f3e28c9ad4e76d19f8fc75b0c8797e"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+checksum = "sha256:0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11+20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [tools.python."platforms.linux-x64"]
-checksum = "sha256:aaa35bdf0d0e1319bebdeb87b480c990ad47aecf3d76ac20bcfcb4f482907aaa"
-url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+checksum = "sha256:af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
 [[tools.starship]]
@@ -554,20 +554,20 @@ url = "https://github.com/tealdeer-rs/tealdeer/releases/download/v1.9.1/tealdeer
 url_api = "https://api.github.com/repos/tealdeer-rs/tealdeer/releases/assets/673323057"
 
 [[tools.uv]]
-version = "0.13.14"
+version = "0.14.0"
 backend = "aqua:astral-sh/uv"
 specifiers = ["latest"]
 
 [tools.uv."platforms.linux-arm64"]
-checksum = "sha256:491d65a789c851fd4c05d7bcd053086bcfd0c949f4bacf80dff267da2d2b16bc"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951053"
+checksum = "sha256:8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898257719"
 provenance = "github-attestations"
 
 [tools.uv."platforms.linux-x64"]
-checksum = "sha256:7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.14/uv-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/860951552"
+checksum = "sha256:5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258101"
 provenance = "github-attestations"
 
 [[tools.yazi]]

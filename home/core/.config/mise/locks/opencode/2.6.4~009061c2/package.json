@@ -3,10 +3,10 @@
   "private": true,
   "aube": {
     "allowBuilds": {
-      "@anthropic-ai/claude-code": true
+      "@opencode/cli": true
     }
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.346"
+    "@opencode/cli": "2.6.4"
   }
 }

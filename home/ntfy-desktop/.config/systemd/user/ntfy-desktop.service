@@ -1,0 +1,21 @@
+# ntfy push messages as desktop notifications (feature ntfy-desktop); see
+# ~/.local/bin/ntfy-desktop. Enabled by machine update. Runs only with a graphical
+# session: Requisite keeps a start without one (machine update over SSH) from running
+# a client that has no notification service to talk to.
+[Unit]
+Description=ntfy push messages as desktop notifications
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=%h/.local/bin/ntfy-desktop
+Restart=always
+RestartSec=30
+# 78: no NTFY_TOKEN in the env files; restarting would not help.
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=graphical-session.target

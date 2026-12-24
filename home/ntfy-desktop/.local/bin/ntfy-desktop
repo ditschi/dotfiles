@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""ntfy push messages as desktop notifications (feature ntfy-desktop).
+
+Without arguments it is the service of ntfy-desktop.service: it reads the access token
+NTFY_TOKEN from the env files the shell loads (~/.env, ~/.env.host, ~/.env.local) and
+replaces itself with `ntfy subscribe --from-config`, which reads the server and the
+topics from ~/.config/ntfy/client.yml. The token reaches the client only through the
+environment. Without a token it exits with 78, which the unit does not restart.
+
+`ntfy-desktop show <urgency>` is the command of each subscription: it shows the message
+that ntfy passes in $NTFY_RAW with notify-send.
+
+- A message with an http(s) `click` link gets the default action; notify-send then
+  waits until the notification is closed, and a click opens the link. That is why the
+  commands in client.yml end with `&`: ntfy waits for a command before it handles the
+  next message.
+- A message with the `sequence_id` of an earlier one replaces that notification, and
+  the notify-send that still waits for the earlier click is ended. Notification id and
+  process id are kept per sequence id under $XDG_RUNTIME_DIR/ntfy-desktop/.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import signal
+import subprocess
+import sys
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Iterator, List, Mapping, Optional
+
+EX_USAGE = 2
+EX_CONFIG = 78
+TOKEN_VAR = "NTFY_TOKEN"
+ENV_LOADER = ".shell/common/envfiles.sh"
+LOAD_AND_PRINT = '. "$1" && dotfiles_load_envfiles >/dev/null; printenv "$2"'
+NOTIFIER = "notify-send"
+ACTION = "default"
+WEB = ("http://", "https://")
+
+
+class Urgency(Enum):
+    """Urgency of a notification; a critical one stays on screen."""
+
+    LOW = "low"
+    NORMAL = "normal"
+    CRITICAL = "critical"
+
+
+URGENCIES = {urgency.value: urgency for urgency in Urgency}
+
+
+@dataclass(frozen=True)
+class Note:
+    """What one message shows; `click` is empty unless it is a web link."""
+
+    title: str
+    body: str
+    click: str
+    sequence: str
+
+    @classmethod
+    def of(cls, message: Mapping[str, object]) -> "Note":
+        click = str(message.get("click") or "")
+        return cls(
+            title=str(message.get("title") or message.get("topic") or "ntfy"),
+            # The notification service renders markup; the text is shown literally.
+            body=html.escape(str(message.get("message") or ""), quote=False),
+            click=click if click.lower().startswith(WEB) else "",
+            sequence=str(message.get("sequence_id") or ""),
+        )
+
+    def memory(self) -> Optional[Path]:
+        """Where the notification of this sequence is remembered, if it has one."""
+        if not self.sequence:
+            return None
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        # The sequence id is message content and never names the file itself.
+        name = hashlib.sha256(self.sequence.encode("utf-8")).hexdigest()
+        return Path(runtime) / "ntfy-desktop" / name
+
+    def open(self, activation: str) -> None:
+        """Open the link in its own scope: a browser that starts now must outlive the unit.
+        The activation token of the click lets the browser take the focus on Wayland."""
+        env = dict(os.environ)
+        if activation:
+            env["XDG_ACTIVATION_TOKEN"] = activation
+        subprocess.run(
+            ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+            + ["xdg-open", self.click],
+            env=env,
+            check=False,
+        )
+
+
+@dataclass(frozen=True)
+class Shown:
+    """A notification on screen and the notify-send that waits for its click."""
+
+    note_id: int
+    waiter: int
+
+    @classmethod
+    def recall(cls, path: Path) -> Optional["Shown"]:
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            return cls(int(saved["id"]), int(saved["pid"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def remember(self, path: Path) -> None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        draft = path.with_name(f"{path.name}.{os.getpid()}")
+        draft.write_text(json.dumps({"id": self.note_id, "pid": self.waiter}))
+        os.replace(draft, path)
+
+    def end_waiter(self) -> None:
+        """End the waiting notify-send, unless the process id is something else now."""
+        if not self.waiter:
+            return
+        try:
+            name = Path(f"/proc/{self.waiter}/comm").read_text(encoding="utf-8")
+            if name.strip() == NOTIFIER:
+                os.kill(self.waiter, signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def replaced(memory: Optional[Path]) -> Optional[Shown]:
+    """The notification a new one of the same sequence replaces; its waiter is ended,
+    so one click opens one link, the newer one."""
+    previous = Shown.recall(memory) if memory else None
+    if previous:
+        previous.end_waiter()
+    return previous
+
+
+def notify_command(
+    note: Note, urgency: Urgency, previous: Optional[Shown]
+) -> List[str]:
+    cmd = [NOTIFIER, "--app-name=ntfy", f"--urgency={urgency.value}", "--print-id"]
+    if previous:
+        cmd.append(f"--replace-id={previous.note_id}")
+    if note.click:
+        cmd.append(f"--action={ACTION}=Open")
+    return cmd + ["--", note.title, note.body]
+
+
+def display(note: Note, urgency: Urgency) -> Optional[str]:
+    """Show `note` and wait while its link can be clicked. Returns None without a
+    click, else the activation token of the click (empty when the service sends none)."""
+    memory = note.memory()
+    with subprocess.Popen(
+        notify_command(note, urgency, replaced(memory)),
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as notifier:
+        # notify-send prints the notification id at once and, after a click, the action
+        # and on a second line the activation token, if the service sent one.
+        lines: Iterator[str] = iter(notifier.stdout or [])
+        note_id = next(lines, "").strip()
+        if memory and note_id.isdigit():
+            # Without a link nothing waits: no process to end on a replacement.
+            Shown(int(note_id), notifier.pid if note.click else 0).remember(memory)
+        clicked = next(lines, "").strip() == ACTION
+        activation = "".join(lines).strip()
+    return activation if clicked else None
+
+
+def show(urgency: Urgency) -> int:
+    """Show the message that ntfy passes in $NTFY_RAW."""
+    # Neither the notification tools nor a browser need the token.
+    os.environ.pop(TOKEN_VAR, None)
+    message = json.loads(os.environ.get("NTFY_RAW") or "{}")
+    if not isinstance(message, dict) or message.get("event") != "message":
+        return 0
+    note = Note.of(message)
+    activation = display(note, urgency)
+    if activation is not None:
+        note.open(activation)
+    return 0
+
+
+def token(home: Path) -> str:
+    """NTFY_TOKEN as the shell would see it, through the shell's env file loader."""
+    loaded = subprocess.run(
+        ["bash", "-c", LOAD_AND_PRINT, "_", str(home / ENV_LOADER), TOKEN_VAR],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    return loaded.stdout.strip()
+
+
+def serve() -> int:
+    value = token(Path.home())
+    if not value:
+        print(
+            f"ntfy-desktop: {TOKEN_VAR} is not set in ~/.env, ~/.env.host or "
+            "~/.env.local; create an access token in the ntfy web app (Account, "
+            f"Access tokens), store it as {TOKEN_VAR} (see docs/features.md), then "
+            "`systemctl --user restart ntfy-desktop`",
+            file=sys.stderr,
+        )
+        return EX_CONFIG
+    cmd = ["ntfy", "subscribe", "--from-config"]
+    os.execvpe(cmd[0], cmd, {**os.environ, TOKEN_VAR: value})
+    return 0  # only reached when execvpe is replaced in tests
+
+
+def main(argv: List[str]) -> int:
+    if not argv:
+        return serve()
+    mode, *rest = argv
+    urgency = URGENCIES.get(" ".join(rest)) if mode == "show" else None
+    if urgency is None:
+        print(
+            f"usage: ntfy-desktop [show {'|'.join(URGENCIES)}]  (got: {' '.join(argv)})",
+            file=sys.stderr,
+        )
+        return EX_USAGE
+    return show(urgency)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

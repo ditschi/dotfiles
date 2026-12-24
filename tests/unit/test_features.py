@@ -265,3 +265,16 @@ def test_tunnel_features_only_on_private_hosts():
             assert name not in features.defaults("private", device)
             assert features.split([name], "work", device) == ([], [name])
         assert features.split([name], "", "container") == ([], [name])
+
+
+def test_ntfy_desktop_only_on_private_desktops():
+    name = "ntfy-desktop"
+    assert name in features.allowed("private", "desktop")
+    assert name not in features.defaults("private", "desktop")
+    assert features.dotfile_groups("private", "desktop", [name]).count(name) == 1
+    for context, device in (
+        ("work", "desktop"),
+        ("private", "server"),
+        ("", "container"),
+    ):
+        assert features.split([name], context, device) == ([], [name])

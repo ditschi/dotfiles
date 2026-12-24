@@ -1,0 +1,4 @@
+# ntfy command-line client (feature `ntfy-desktop`), release build from GitHub. Only the
+# client is used: `ntfy subscribe --from-config` in ntfy-desktop.service.
+[tools]
+"github:binwiederhier/ntfy" = "latest"

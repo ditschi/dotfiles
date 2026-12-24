@@ -53,3 +53,6 @@ root = "home/memory-headroom"
 
 [dotfile_groups.ssh-tunnel]
 root = "home/ssh-tunnel"
+
+[dotfile_groups.ntfy-desktop]
+root = "home/ntfy-desktop"

@@ -27,6 +27,7 @@ features:
   - battery-charge-limit
   - zram-swap
   - memory-headroom
+  - ntfy-desktop
 ssh_allow_from:
   - homeserver
   - netmaster

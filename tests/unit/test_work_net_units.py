@@ -118,13 +118,28 @@ def test_ssh_tunnel_unit_follows_the_feature(machine, features, action):
     )
 
 
-def test_ssh_tunnel_left_enabled_after_the_group_is_unlinked(machine):
-    wants = machine.home / ".config/systemd/user/default.target.wants"
+@pytest.mark.parametrize(
+    "target, unit, device",
+    [
+        ("default.target", "ssh-tunnel.service", "server"),
+        ("graphical-session.target", "ntfy-desktop.service", "desktop"),
+    ],
+)
+def test_unit_left_enabled_after_its_group_is_unlinked(machine, target, unit, device):
+    wants = machine.home / ".config/systemd/user" / f"{target}.wants"
     wants.mkdir()
-    (wants / "ssh-tunnel.service").symlink_to("/gone/ssh-tunnel.service")
-    machine.write_profile("private", "server", ["zsh-full"], [])
+    (wants / unit).symlink_to(f"/gone/{unit}")
+    machine.write_profile("private", device, ["zsh-full"], [])
     machine.ensure_update_timer()
-    assert ["systemctl", "--user", "disable", "--now", "ssh-tunnel.service"] in (
-        machine.ran
+    assert ["systemctl", "--user", "disable", "--now", unit] in machine.ran
+    assert not (wants / unit).is_symlink()
+
+
+@pytest.mark.parametrize(
+    "features, action",
+    [(["zsh-full", "ntfy-desktop"], "enable"), (["zsh-full"], "disable")],
+)
+def test_ntfy_desktop_unit_follows_the_feature(machine, features, action):
+    assert_unit_follows_the_feature(
+        machine, "ntfy-desktop.service", "private", features, action
     )
-    assert not (wants / "ssh-tunnel.service").is_symlink()

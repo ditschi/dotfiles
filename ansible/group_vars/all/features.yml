@@ -147,6 +147,13 @@ feature_table:
     private: optional
     work: excluded
     container: excluded
+  ntfy-desktop:
+    help: ntfy push messages as desktop notifications (needs NTFY_TOKEN)
+    groups: [ntfy-desktop]
+    desktop: optional
+    work: excluded
+    server: excluded
+    container: excluded
   homelab-node:
     help: Homelab Compose host (repo clone, deploy key, sops, age key, homelab CLI)
     work: excluded

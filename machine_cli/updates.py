@@ -78,7 +78,11 @@ class UpdateMixin(
         and enable or disable the units that follow a feature."""
         units = self.home / ".config/systemd/user"
         timers = [name for name in UPDATE_TIMERS if (units / name).is_file()]
-        work_net = self.work_net_units(units) + self.ssh_tunnel_units(units)
+        work_net = (
+            self.work_net_units(units)
+            + self.ssh_tunnel_units(units)
+            + self._feature_unit(units, "ntfy-desktop.service", "ntfy-desktop")
+        )
         if not (timers or work_net):
             return
         if not system.have("systemctl"):

@@ -41,6 +41,27 @@ Deselecting the feature removes nothing: delete `/opt/homelab`, `~/.ssh/homelab_
 SSH home fleet: feature `sshd-home` → `authorized_keys` (`roles/sshd_home`) from [`machine/ssh_keys/`](../machine/ssh_keys/) for entries in `ssh_allow_from`.
 Reverse SSH tunnels: features `jump-host` (oracle) and `ssh-tunnel` (homeserver, netmaster; optional on private servers and desktops, never for work or in containers) carry the jump route of `ssh-route`. `jump-host` sets up the restricted user `tunnel` and allows each device only its own loopback port from the host list (`roles/jump_host`); `ssh-tunnel` runs the systemd user unit `ssh-tunnel.service`. See [ssh.md](ssh.md#reverse-tunnels).
 
+## ntfy pushes as desktop notifications (feature `ntfy-desktop`)
+
+Optional on private desktops, never for work, on servers or in containers. Shows the push messages of the homelab's ntfy server (`https://ntfy.ditscher.me`) as desktop notifications, without a browser. The notification service comes from the session (DMS in niri, GNOME Shell, COSMIC); nothing is installed with root.
+
+- **Client**: the ntfy command-line client from its GitHub release, installed by mise (group `home/ntfy-desktop`, pinned in `mise.lock`). It ships no Bash or Zsh completion.
+- **Service**: the user unit `ntfy-desktop.service` runs `~/.local/bin/ntfy-desktop`, which starts `ntfy subscribe --from-config`. `machine update` enables it; it starts with the graphical session, stops with it and restarts after 30 s when the client exits.
+- **Topics**: `~/.config/ntfy/client.yml` subscribes to `alerts` (urgency critical, stays on screen), `home` (normal), `battery` and `notice` (low). The urgency is the last word of each command there.
+- **Notification**: title and text of the message (the topic name when it has no title). A click opens the message's link in the browser. A follow-up with the same sequence id, such as the diagnosis of an alert, replaces the first notification. Messages that arrive while the laptop is off are not shown later; the phone and the web app have them.
+
+**Token.** The server denies anonymous access. Create an access token in the ntfy web app (Account → Access tokens, label it with the host) and store it as `NTFY_TOKEN`: as a line `NTFY_TOKEN=tk_…` in the notes of the Bitwarden item `env/groups/private-desktop`, then `machine env pull` (see [secrets.md](secrets.md)); or as a line in `~/.env.local` for one host only. The service reads the env files itself, so no new login is needed. Without the token the unit fails once with a hint and does not restart; the next `machine update` or `systemctl --user restart ntfy-desktop` starts it.
+
+Test and log:
+
+```bash
+systemctl --user status ntfy-desktop
+journalctl --user -u ntfy-desktop -e
+ntfy publish --title "Test" notice "hello from $(hostname)"   # in a shell that has NTFY_TOKEN
+```
+
+Undo: remove `ntfy-desktop` from the host config and run `machine update` (disables the unit, unlinks the group, removes the client); delete the token in the ntfy web app.
+
 ## Kerberos ticket (work, feature `kerberos`)
 
 The proxy needs a valid Kerberos ticket. On hosts with the feature `kerberos`, the user timer `work-net-kerberos.timer` runs `work-net kerberos refresh --auto` one minute after boot and every 10 minutes, also without a login (linger). It does nothing while the ticket is valid for more than 2 hours, renews it without a password (`kinit -R`) shortly before it expires, and requests a new one with the password only when the ticket is missing or can no longer be renewed and the KDC is reachable. Shell start does not touch the ticket.

@@ -59,6 +59,11 @@ class UpdateRun:
         return bool(self.profile_changed and self.profile_backup)
 
 
+def _enable_links(units: Path, unit: str) -> List[Path]:
+    """The enable links of `unit` (`<target>.wants/<unit>`), dangling ones included."""
+    return [link for link in units.glob(f"*.wants/{unit}") if link.is_symlink()]
+
+
 class UpdateMixin(
     LocalOverridesMixin,
     UpdatePlanMixin,
@@ -104,17 +109,20 @@ class UpdateMixin(
             )
         # A unit whose group was unlinked leaves its enable link behind.
         for unit, wanted in wanted_units:
-            link = units / "default.target.wants" / unit
-            if not wanted and link.is_symlink():
-                link.unlink()
+            if not wanted:
+                for link in _enable_links(units, unit):
+                    link.unlink()
 
     def ssh_tunnel_units(self, units: Path) -> List[Tuple[str, bool]]:
         """The reverse tunnel unit (feature ssh-tunnel): present or still enabled."""
-        unit = "ssh-tunnel.service"
-        if (units / unit).is_file() or (
-            units / "default.target.wants" / unit
-        ).is_symlink():
-            return [(unit, "ssh-tunnel" in self.saved_features())]
+        return self._feature_unit(units, "ssh-tunnel.service", "ssh-tunnel")
+
+    def _feature_unit(
+        self, units: Path, unit: str, feature: str
+    ) -> List[Tuple[str, bool]]:
+        """`unit` when it is present or still enabled, wanted with `feature`."""
+        if (units / unit).is_file() or _enable_links(units, unit):
+            return [(unit, feature in self.saved_features())]
         return []
 
     def work_net_units(self, units: Path) -> List[Tuple[str, bool]]:

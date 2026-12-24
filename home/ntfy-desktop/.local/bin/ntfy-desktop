@@ -70,7 +70,7 @@ class Note:
             title=str(message.get("title") or message.get("topic") or "ntfy"),
             # The notification service renders markup; the text is shown literally.
             body=html.escape(str(message.get("message") or ""), quote=False),
-            click=click if click.startswith(WEB) else "",
+            click=click if click.lower().startswith(WEB) else "",
             sequence=str(message.get("sequence_id") or ""),
         )
 
@@ -83,11 +83,16 @@ class Note:
         name = hashlib.sha256(self.sequence.encode("utf-8")).hexdigest()
         return Path(runtime) / "ntfy-desktop" / name
 
-    def open(self) -> None:
-        """Open the link in its own scope: a browser that starts now must outlive the unit."""
+    def open(self, activation: str) -> None:
+        """Open the link in its own scope: a browser that starts now must outlive the unit.
+        The activation token of the click lets the browser take the focus on Wayland."""
+        env = dict(os.environ)
+        if activation:
+            env["XDG_ACTIVATION_TOKEN"] = activation
         subprocess.run(
             ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
             + ["xdg-open", self.click],
+            env=env,
             check=False,
         )
 
@@ -109,10 +114,14 @@ class Shown:
 
     def remember(self, path: Path) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.write_text(json.dumps({"id": self.note_id, "pid": self.waiter}))
+        draft = path.with_name(f"{path.name}.{os.getpid()}")
+        draft.write_text(json.dumps({"id": self.note_id, "pid": self.waiter}))
+        os.replace(draft, path)
 
     def end_waiter(self) -> None:
         """End the waiting notify-send, unless the process id is something else now."""
+        if not self.waiter:
+            return
         try:
             name = Path(f"/proc/{self.waiter}/comm").read_text(encoding="utf-8")
             if name.strip() == NOTIFIER:
@@ -141,20 +150,25 @@ def notify_command(
     return cmd + ["--", note.title, note.body]
 
 
-def display(note: Note, urgency: Urgency) -> bool:
-    """Show `note` and wait while its link can be clicked; True when it was clicked."""
+def display(note: Note, urgency: Urgency) -> Optional[str]:
+    """Show `note` and wait while its link can be clicked. Returns None without a
+    click, else the activation token of the click (empty when the service sends none)."""
     memory = note.memory()
     with subprocess.Popen(
         notify_command(note, urgency, replaced(memory)),
         stdout=subprocess.PIPE,
         text=True,
     ) as notifier:
-        # notify-send prints the notification id at once and the action after a click.
+        # notify-send prints the notification id at once and, after a click, the action
+        # and on a second line the activation token, if the service sent one.
         lines: Iterator[str] = iter(notifier.stdout or [])
         note_id = next(lines, "").strip()
         if memory and note_id.isdigit():
-            Shown(int(note_id), notifier.pid).remember(memory)
-        return "".join(lines).strip() == ACTION
+            # Without a link nothing waits: no process to end on a replacement.
+            Shown(int(note_id), notifier.pid if note.click else 0).remember(memory)
+        clicked = next(lines, "").strip() == ACTION
+        activation = "".join(lines).strip()
+    return activation if clicked else None
 
 
 def show(urgency: Urgency) -> int:
@@ -162,11 +176,12 @@ def show(urgency: Urgency) -> int:
     # Neither the notification tools nor a browser need the token.
     os.environ.pop(TOKEN_VAR, None)
     message = json.loads(os.environ.get("NTFY_RAW") or "{}")
-    if message.get("event") != "message":
+    if not isinstance(message, dict) or message.get("event") != "message":
         return 0
     note = Note.of(message)
-    if display(note, urgency):
-        note.open()
+    activation = display(note, urgency)
+    if activation is not None:
+        note.open(activation)
     return 0
 
 

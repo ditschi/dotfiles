@@ -35,6 +35,7 @@ echo "${FAKE_ID:-7}"
 [[ " $* " == *" --action="* ]] || exit 0
 if [[ -n ${FAKE_ACTION-} ]]; then
     echo "$FAKE_ACTION"
+    [[ -z ${FAKE_ACTIVATION-} ]] || echo "$FAKE_ACTIVATION"
     exit 0
 fi
 mkfifo "$FAKE_LOG/wait.$$"
@@ -45,6 +46,7 @@ FAKE_LOGGER = """\
 #!/bin/bash
 printf '%s\\n' "$*" >>"$FAKE_LOG/{name}"
 printenv NTFY_TOKEN >>"$FAKE_LOG/{name}-token"
+printenv XDG_ACTIVATION_TOKEN >>"$FAKE_LOG/{name}-activation"
 exit 0
 """
 
@@ -171,6 +173,28 @@ def test_click_opens_the_link_outside_the_unit(desk):
     assert opened[-2:] == ["xdg-open", link] and "--scope" in opened
     assert (log / "systemd-run-token").read_text() == ""
     assert (log / "token-seen").read_text().split() == ["0"]
+
+
+def test_click_passes_the_activation_token_on(desk):
+    """Services such as GNOME Shell send a token with the click; notify-send prints it
+    on a second line, and the browser needs it to take the focus."""
+    _home, log, env = desk
+    link = "HTTPS://alerts.example/r/abc"
+    env = {**env, "FAKE_ACTION": "default", "FAKE_ACTIVATION": "act-123"}
+    run(env, "show", "critical", topic="alerts", message="m", click=link)
+    assert (log / "systemd-run").read_text().split()[-2:] == ["xdg-open", link]
+    assert (log / "systemd-run-activation").read_text().strip() == "act-123"
+
+
+def test_message_that_is_no_object_shows_nothing(desk):
+    _home, log, env = desk
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "show", "low"],
+        env={**env, "NTFY_RAW": "[1]"},
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0 and notified(log) == []
 
 
 def test_closing_without_a_click_opens_nothing(desk):

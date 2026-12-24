@@ -10,7 +10,7 @@ How the hosts are set up today (checked read-only on 2026-12-24):
 - No ntfy client is installed there (the apt package `ntfy` 2.11.0 is a candidate, not installed); there is no `~/.config/ntfy/`. So there is nothing to clean up or migrate.
 - `~/.env` on that host contains an `export` line, so it is a file the shell loader sources. systemd's `EnvironmentFile=` cannot read such a file.
 
-Checked with ntfy 2.39.0 against a local throwaway server on 2026-12-24:
+Checked with ntfy 2.39.0, and end to end with the locked 2.38.4, against a local throwaway server on 2026-12-24:
 
 - `ntfy subscribe --from-config` takes the token from the environment variable `NTFY_TOKEN`; a token in `client.yml` is not needed.
 - Without a valid token the client keeps running and logs `403 forbidden` on every retry; it does not exit.
@@ -64,6 +64,8 @@ Technical choices of this design. They are the agent's, made to fulfil the decis
 ## Risks / Trade-offs
 
 - A waiting `notify-send` process exists per notification with a link until that notification is closed. They belong to the unit and end with it; the number is bounded by the notifications that are still open.
+- Two messages with the same sequence id that arrive within the same moment are shown as two notifications, because the second handler starts before the first one knows its notification id. Accepted: a follow-up comes about a minute after its alert.
+- A running unit keeps the token and configuration it started with; after a changed token or `client.yml` it has to be restarted by hand (`systemctl --user restart ntfy-desktop`), which the docs say.
 - Messages that arrive while the laptop is off or asleep are not shown later. Accepted: the phone gets every message.
 - The repository is public and now names the ntfy server and its topic names. The server denies anonymous access and the host name is public DNS already, so nothing can be read or published with that knowledge alone.
 - The client version follows the lock workflow and may run ahead of the server. The subscribe API has been stable across 2.x; a failing update shows as a failing unit.

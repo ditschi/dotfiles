@@ -87,27 +87,27 @@ A notification SHALL carry the message's title, or the topic name when the messa
 - **WHEN** the message text is `load <5 & rising`
 - **THEN** the notification shows exactly that text
 
-### Requirement: Click opens the message link
-For a message with an `http` or `https` click link, activating the notification SHALL open that link in the default browser. A link with another scheme SHALL NOT be opened. Showing a notification SHALL NOT delay later messages.
+### Requirement: Message link under the text
+For a message with an `http` or `https` click link, the notification SHALL show that link as a link line under the message text. A link with another scheme SHALL NOT be shown. The notification SHALL NOT depend on notification actions.
 
 #### Scenario: Diagnosed alert
-- **WHEN** a message with the click link `https://alerts.home.ditscher.me/r/abc` is shown and the user clicks the notification
-- **THEN** the default browser opens that address
+- **WHEN** a message with the click link `https://alerts.home.ditscher.me/r/abc` is shown
+- **THEN** the notification's text ends with a line that links to that address
 
 #### Scenario: Other scheme
 - **WHEN** a message carries the click link `file:///etc/passwd`
-- **THEN** the notification is shown without an action and nothing is opened
+- **THEN** the notification shows the message text without a link
 
-#### Scenario: Open notification and a new message
-- **WHEN** a critical notification with a link stays open and another message arrives
-- **THEN** the second notification is shown at once
+#### Scenario: Ubuntu's confined notify-send
+- **WHEN** the host's AppArmor profile lets `notify-send` send notifications only
+- **THEN** the notification and its link are shown
 
 ### Requirement: Follow-up replaces the first notification
-A message with the sequence id of an earlier message of the same session SHALL replace that message's notification instead of adding a second one, and a click SHALL then open only the link of the newer message.
+A message with the sequence id of an earlier message of the same session SHALL replace that message's notification instead of adding a second one.
 
 #### Scenario: Diagnosis follows the alert
 - **WHEN** an alert with sequence id `s1` is shown and a minute later a message with sequence id `s1` and a report link arrives
-- **THEN** one notification remains, with the second message's text, and a click opens the report link once
+- **THEN** one notification remains, with the second message's text and its link
 
 #### Scenario: Message without a sequence id
 - **WHEN** two messages without a sequence id arrive

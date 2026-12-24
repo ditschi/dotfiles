@@ -15,7 +15,7 @@ Checked with ntfy 2.39.0, and end to end with the locked 2.38.4, against a local
 - `ntfy subscribe --from-config` takes the token from the environment variable `NTFY_TOKEN`; a token in `client.yml` is not needed.
 - Without a valid token the client keeps running and logs `403 forbidden` on every retry; it does not exit.
 - `$NTFY_RAW` holds the message JSON with `sequence_id` and `click` when the message has them.
-- The client runs the command of a subscription and waits for it before it handles the next message. A command that ends with `&` returns at once.
+- The client runs the command of a subscription and waits for it before it handles the next message, so the messages of a topic are shown in their order.
 
 ## Goals / Non-Goals
 
@@ -42,6 +42,8 @@ The feature is optional on private desktops and excluded for work, on servers an
 
 The client is installed by `mise` from the GitHub release of `binwiederhier/ntfy`, pinned in `mise.lock`: no root, a current version, and the same way as every other user tool. The apt package `ntfy` 2.11.0 of Ubuntu 26.04 was rejected: it needs root and Ansible, is far behind the server (2.38.4) and brings the server and its system unit along (owner decision, 2026-12-24).
 
+The message's link is a link line under the text, not an action of the notification. Ubuntu 26.04 confines `/usr/bin/notify-send` with the AppArmor profile `/etc/apparmor.d/notify-send` (package `apparmor`), which allows only the D-Bus calls `GetServerInformation` and `Notify`: `notify-send` cannot ask for the server's capabilities and then prints "Actions are not supported by this notifications server", and it could not receive the click either (seen on the ThinkPad L13 on 2026-12-24, after the first rollout). Rejected: an own D-Bus client in the wrapper (more code, one waiting process per open notification) and a local AppArmor override through Ansible (root, and it loosens a distribution safeguard for every user of `notify-send`). The first version of this change used an action and a waiting `notify-send`; it was replaced before the change was archived (owner decision, 2026-12-24).
+
 ## Assumptions
 
 Technical choices of this design. They are the agent's, made to fulfil the decision above; the owner has not been asked about each one.
@@ -51,20 +53,17 @@ Technical choices of this design. They are the agent's, made to fulfil the decis
 - **Missing token stops the unit.** Without `NTFY_TOKEN` the wrapper exits with 78 and a hint; the unit does not restart on 78. Otherwise the client would run without a token and log `403` forever. `machine update` starts the unit again (it runs `systemctl --user enable --now`), so the update that pulls the token also starts the service.
 - **Topics and urgencies in `client.yml`.** `~/.config/ntfy/client.yml` is the client's own configuration: server, one subscription per topic, and the urgency as the argument of the command. Changing a topic or urgency is a one-line edit there.
 - **Bound to the graphical session.** The unit is wanted by `graphical-session.target`, is part of it and requires it to be active (`Requisite=`), so it never runs without a session to show notifications in, for example when `machine update` runs over SSH while nobody is logged in.
-- **Click opens the link.** For a message with an `http(s)` `click` link, `notify-send` gets the default action and waits; when the action is invoked, the handler opens the link with `xdg-open`. Other URL schemes are ignored, because the link is message content. Because the handler waits as long as the notification exists, each subscription command ends with `&`; the client would otherwise handle no further message until the notification is closed.
-- **Replacement by sequence id.** The handler remembers, per `sequence_id`, the notification id and the waiting `notify-send` in `$XDG_RUNTIME_DIR/ntfy-desktop/`. A later message with the same sequence id is shown with `--replace-id`, and the first waiting `notify-send` is ended, so one click opens one link, the newer one. The file name is a hash of the sequence id; the state is gone after a reboot, which only means that a follow-up after a reboot shows as a new notification.
+- **Replacement by sequence id.** The handler remembers the notification id per `sequence_id` in `$XDG_RUNTIME_DIR/ntfy-desktop/` and shows a later message with the same sequence id with `--replace-id`. The file name is a hash of the sequence id; the state is gone after a reboot, which only means that a follow-up after a reboot shows as a new notification.
 - **Text is shown literally.** The body is escaped for notification markup, so `<`, `>` and `&` in a message cannot change how it is rendered.
 
 ## Alternatives considered
 
 - **No client, a Python script that reads the server's JSON stream.** Not chosen: it would remove the install, but reconnecting, keep-alive handling and authentication would be own code; the owner accepted the ntfy client.
-- **Link in the notification body instead of an action.** Simpler (no waiting process), but the pop-up shows only the first lines of a long diagnosis text, so the link at the end would be hidden.
 - **Token in `client.yml`.** Rejected: the file is a dotfile in a public repository.
 
 ## Risks / Trade-offs
 
-- A waiting `notify-send` process exists per notification with a link until that notification is closed. They belong to the unit and end with it; the number is bounded by the notifications that are still open.
-- Two messages with the same sequence id that arrive within the same moment are shown as two notifications, because the second handler starts before the first one knows its notification id. Accepted: a follow-up comes about a minute after its alert.
+- A long message can push the link line out of the pop-up's visible lines; it is then reached by expanding the notification or in the notification centre.
 - A running unit keeps the token and configuration it started with; after a changed token or `client.yml` it has to be restarted by hand (`systemctl --user restart ntfy-desktop`), which the docs say.
 - Messages that arrive while the laptop is off or asleep are not shown later. Accepted: the phone gets every message.
 - The repository is public and now names the ntfy server and its topic names. The server denies anonymous access and the host name is public DNS already, so nothing can be read or published with that knowledge alone.

@@ -3,17 +3,15 @@
 # --from-config` (ntfy-desktop.service). No credential belongs here: the service passes
 # the access token from the env files as NTFY_TOKEN.
 #
-# Each command shows the message as a desktop notification; its last word before the
-# `&` is the urgency (low, normal, critical; critical stays on screen). The `&` is
-# needed: ntfy waits for a command before it handles the next message, and a
-# notification with a link waits for its click.
+# Each command shows the message as a desktop notification; its last word is the
+# urgency (low, normal, critical; critical stays on screen).
 default-host: https://ntfy.ditscher.me
 subscribe:
   - topic: alerts
-    command: '"$HOME/.local/bin/ntfy-desktop" show critical &'
+    command: '"$HOME/.local/bin/ntfy-desktop" show critical'
   - topic: home
-    command: '"$HOME/.local/bin/ntfy-desktop" show normal &'
+    command: '"$HOME/.local/bin/ntfy-desktop" show normal'
   - topic: battery
-    command: '"$HOME/.local/bin/ntfy-desktop" show low &'
+    command: '"$HOME/.local/bin/ntfy-desktop" show low'
   - topic: notice
-    command: '"$HOME/.local/bin/ntfy-desktop" show low &'
+    command: '"$HOME/.local/bin/ntfy-desktop" show low'

@@ -1,7 +1,7 @@
 """ntfy-desktop: token from the env files, one notification per message, unit, config.
 
-The script is run as a program with fake `notify-send`, `systemd-run` and `ntfy` on
-PATH, so the tests cover what the unit and the ntfy client really start.
+The script is run as a program with fake `notify-send` and `ntfy` on PATH, so the tests
+cover what the unit and the ntfy client really start.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -25,28 +24,17 @@ UNIT = GROUP / ".config/systemd/user/ntfy-desktop.service"
 CLIENT = GROUP / ".config/ntfy/client.yml"
 LOADER = REPO / "home/core/.shell/common/envfiles.sh"
 
-# Logs its arguments, prints the notification id and, with an action, waits like the
-# real notify-send: until $FAKE_ACTION is set (printed at once) or it is ended.
+# Logs its arguments and whether it sees the token, prints the notification id.
 FAKE_NOTIFY = """\
 #!/bin/bash
-printf '%s\\n' "$(printf '%s\\x1f' "$@")" >>"$FAKE_LOG/notify"
+{ printf '%s\\x1f' "$@"; printf '\\x1e'; } >>"$FAKE_LOG/notify"
 env | grep -c '^NTFY_TOKEN=' >>"$FAKE_LOG/token-seen"
 echo "${FAKE_ID:-7}"
-[[ " $* " == *" --action="* ]] || exit 0
-if [[ -n ${FAKE_ACTION-} ]]; then
-    echo "$FAKE_ACTION"
-    [[ -z ${FAKE_ACTIVATION-} ]] || echo "$FAKE_ACTIVATION"
-    exit 0
-fi
-mkfifo "$FAKE_LOG/wait.$$"
-exec 3<>"$FAKE_LOG/wait.$$"
-read -r -t 30 -u 3 _
 """
 FAKE_LOGGER = """\
 #!/bin/bash
 printf '%s\\n' "$*" >>"$FAKE_LOG/{name}"
 printenv NTFY_TOKEN >>"$FAKE_LOG/{name}-token"
-printenv XDG_ACTIVATION_TOKEN >>"$FAKE_LOG/{name}-activation"
 exit 0
 """
 
@@ -61,9 +49,7 @@ def desk(tmp_path):
     bin_dir.mkdir()
     log = tmp_path / "log"
     log.mkdir()
-    fakes = {"notify-send": FAKE_NOTIFY}
-    for name in ("systemd-run", "ntfy"):
-        fakes[name] = FAKE_LOGGER.format(name=name)
+    fakes = {"notify-send": FAKE_NOTIFY, "ntfy": FAKE_LOGGER.format(name="ntfy")}
     for name, text in fakes.items():
         (bin_dir / name).write_text(text)
         (bin_dir / name).chmod(0o755)
@@ -77,24 +63,20 @@ def desk(tmp_path):
     return home, log, env
 
 
-def start(env, *args, **message):
+def run(env, *args, **message):
     env = dict(env)
     if message:
         message.setdefault("event", "message")
         env["NTFY_RAW"] = json.dumps(message)
-    return subprocess.Popen(
+    proc = subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
+        timeout=20,
+        check=False,
     )
-
-
-def run(env, *args, **message):
-    proc = start(env, *args, **message)
-    out, err = proc.communicate(timeout=20)
-    return proc.returncode, out, err
+    return proc.returncode, proc.stdout, proc.stderr
 
 
 def notified(log: Path) -> list[list[str]]:
@@ -102,16 +84,7 @@ def notified(log: Path) -> list[list[str]]:
     path = log / "notify"
     if not path.exists():
         return []
-    return [line.split("\x1f")[:-1] for line in path.read_text().splitlines()]
-
-
-def wait_for(condition, what: str):
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if condition():
-            return
-        time.sleep(0.05)
-    raise AssertionError(f"timed out waiting for {what}")
+    return [call.split("\x1f")[:-1] for call in path.read_text().split("\x1e")[:-1]]
 
 
 # --- one message -----------------------------------------------------------
@@ -126,7 +99,10 @@ def test_message_becomes_a_notification_with_the_given_urgency(desk):
     [args] = notified(log)
     assert "--urgency=critical" in args and "--app-name=ntfy" in args
     assert args[-3:] == ["--", "Disk full", "on nas"]
-    assert not any(arg.startswith(("--action", "--replace-id")) for arg in args)
+    # Ubuntu's AppArmor profile of notify-send allows no action and no waiting.
+    assert not any(
+        arg.startswith(("--action", "--wait", "--replace-id")) for arg in args
+    )
 
 
 def test_topic_is_the_title_of_a_message_without_title(desk):
@@ -155,35 +131,46 @@ def test_unknown_urgency_is_refused(desk):
     assert notified(log) == []
 
 
-# --- click -----------------------------------------------------------------
+# --- link --------------------------------------------------------------------
 
 
-def test_click_opens_the_link_outside_the_unit(desk):
+def test_web_link_is_a_line_under_the_text(desk):
     _home, log, env = desk
-    link = "https://alerts.example/r/abc"
-    env = {**env, "FAKE_ACTION": "default", "NTFY_TOKEN": "tk_secret"}
+    link = "https://alerts.example/r/abc?x=1&y=2"
     code, _out, err = run(
-        env, "show", "critical", topic="alerts", message="m", click=link
+        {**env, "NTFY_TOKEN": "tk_secret"},
+        "show",
+        "critical",
+        topic="alerts",
+        message="cause: disk",
+        click=link,
     )
     assert code == 0, err
-    assert "--action=default=Open" in notified(log)[0]
-    # A browser started by the click must survive a restart of the unit and must not
-    # inherit the token.
-    opened = (log / "systemd-run").read_text().split()
-    assert opened[-2:] == ["xdg-open", link] and "--scope" in opened
-    assert (log / "systemd-run-token").read_text() == ""
+    shown = "https://alerts.example/r/abc?x=1&amp;y=2"
+    assert notified(log)[0][-1] == f'cause: disk\n<a href="{shown}">{shown}</a>'
     assert (log / "token-seen").read_text().split() == ["0"]
 
 
-def test_click_passes_the_activation_token_on(desk):
-    """Services such as GNOME Shell send a token with the click; notify-send prints it
-    on a second line, and the browser needs it to take the focus."""
+def test_link_alone_is_the_body_of_a_message_without_text(desk):
     _home, log, env = desk
-    link = "HTTPS://alerts.example/r/abc"
-    env = {**env, "FAKE_ACTION": "default", "FAKE_ACTIVATION": "act-123"}
-    run(env, "show", "critical", topic="alerts", message="m", click=link)
-    assert (log / "systemd-run").read_text().split()[-2:] == ["xdg-open", link]
-    assert (log / "systemd-run-activation").read_text().strip() == "act-123"
+    run(env, "show", "low", topic="notice", click="HTTPS://x.example/")
+    assert notified(log)[0][-1] == '<a href="HTTPS://x.example/">HTTPS://x.example/</a>'
+
+
+@pytest.mark.parametrize(
+    "link", ["file:///etc/passwd", "javascript:alert(1)", '"><b>x', ""]
+)
+def test_only_web_links_are_shown(desk, link):
+    _home, log, env = desk
+    run(env, "show", "low", topic="notice", message="m", click=link)
+    assert notified(log)[0][-1] == "m"
+
+
+def test_link_cannot_break_out_of_its_markup(desk):
+    _home, log, env = desk
+    run(env, "show", "low", topic="notice", message="m", click='https://x/"><b>')
+    body = notified(log)[0][-1]
+    assert body.count("<") == 2 and "&quot;&gt;&lt;b&gt;" in body
 
 
 def test_message_that_is_no_object_shows_nothing(desk):
@@ -197,62 +184,26 @@ def test_message_that_is_no_object_shows_nothing(desk):
     assert proc.returncode == 0 and notified(log) == []
 
 
-def test_closing_without_a_click_opens_nothing(desk):
-    _home, log, env = desk
-    env = {**env, "FAKE_ACTION": ""}
-    proc = start(
-        env, "show", "low", topic="notice", message="m", click="https://x.example/"
-    )
-    wait_for(lambda: list(log.glob("wait.*")), "the waiting notify-send")
-    [fifo] = log.glob("wait.*")
-    fifo.write_text("closed\n")  # the notification was closed
-    assert proc.wait(timeout=10) == 0
-    assert not (log / "systemd-run").exists()
-
-
-@pytest.mark.parametrize("link", ["file:///etc/passwd", "javascript:alert(1)", ""])
-def test_only_web_links_get_an_action(desk, link):
-    _home, log, env = desk
-    env = {**env, "FAKE_ACTION": "default"}
-    run(env, "show", "low", topic="notice", message="m", click=link)
-    assert not any(arg.startswith("--action") for arg in notified(log)[0])
-    assert not (log / "systemd-run").exists()
-
-
 # --- replacement -----------------------------------------------------------
 
 
-def test_follow_up_replaces_the_notification_and_takes_over_the_click(desk):
+def test_follow_up_replaces_the_notification(desk):
     _home, log, env = desk
-    first = start(
-        {**env, "FAKE_ID": "41"},
-        "show",
-        "critical",
-        topic="alerts",
-        message="firing",
-        sequence_id="s1",
-        click="https://grafana.example/",
-    )
-    wait_for(
-        lambda: list((Path(env["XDG_RUNTIME_DIR"]) / "ntfy-desktop").glob("*")), "state"
-    )
-
-    report = "https://alerts.example/r/abc"
+    env = {**env, "FAKE_ID": "41"}
+    run(env, "show", "critical", topic="alerts", message="firing", sequence_id="s1")
     code, _out, err = run(
-        {**env, "FAKE_ID": "41", "FAKE_ACTION": "default"},
+        env,
         "show",
         "critical",
         topic="alerts",
         message="cause: disk",
         sequence_id="s1",
-        click=report,
+        click="https://alerts.example/r/abc",
     )
-
     assert code == 0, err
-    assert "--replace-id=41" in notified(log)[1]
-    assert first.wait(timeout=10) == 0  # its notify-send was ended
-    opened = (log / "systemd-run").read_text().splitlines()
-    assert len(opened) == 1 and opened[0].endswith(f"xdg-open {report}")
+    first, second = notified(log)
+    assert not any(arg.startswith("--replace-id") for arg in first)
+    assert "--replace-id=41" in second and second[-1].startswith("cause: disk\n<a ")
 
 
 def test_messages_without_sequence_id_are_not_replaced(desk):
@@ -279,21 +230,13 @@ def test_sequence_id_never_names_a_path(desk):
     assert not (Path(env["XDG_RUNTIME_DIR"]).parent / "escape").exists()
 
 
-def test_only_a_waiting_notify_send_is_ended(desk, tmp_path):
-    """A remembered process id that now belongs to something else is left alone."""
-    _home, _log, env = desk
+def test_damaged_state_is_ignored(desk):
+    _home, log, env = desk
     run(env, "show", "low", topic="notice", message="one", sequence_id="s")
     [entry] = (Path(env["XDG_RUNTIME_DIR"]) / "ntfy-desktop").iterdir()
-    bystander = subprocess.Popen(["sleep", "30"])
-    try:
-        saved = json.loads(entry.read_text())
-        saved["pid"] = bystander.pid
-        entry.write_text(json.dumps(saved))
-        run(env, "show", "low", topic="notice", message="two", sequence_id="s")
-        assert bystander.poll() is None
-    finally:
-        bystander.kill()
-        bystander.wait()
+    entry.write_text("--urgency=critical")
+    run(env, "show", "low", topic="notice", message="two", sequence_id="s")
+    assert not any(a.startswith("--replace-id") for a in notified(log)[1])
 
 
 # --- service ---------------------------------------------------------------
@@ -369,7 +312,7 @@ def test_client_subscribes_to_the_four_topics_with_their_urgency():
     config = yaml.safe_load(CLIENT.read_text())
     assert config["default-host"] == "https://ntfy.ditscher.me"
     urgency = {
-        entry["topic"]: entry["command"].split()[-2] for entry in config["subscribe"]
+        entry["topic"]: entry["command"].split()[-1] for entry in config["subscribe"]
     }
     assert urgency == {
         "alerts": "critical",
@@ -379,13 +322,11 @@ def test_client_subscribes_to_the_four_topics_with_their_urgency():
     }
 
 
-def test_client_commands_do_not_block_the_next_message():
-    """ntfy waits for a command; a notification with a link waits for its click."""
+def test_client_commands_call_the_wrapper_by_its_path():
+    """The unit's PATH is not the shell's; the commands do not rely on it."""
     config = yaml.safe_load(CLIENT.read_text())
     for entry in config["subscribe"]:
-        command = entry["command"]
-        assert command.startswith('"$HOME/.local/bin/ntfy-desktop" show ')
-        assert command.endswith(" &")
+        assert entry["command"].startswith('"$HOME/.local/bin/ntfy-desktop" show ')
 
 
 def test_client_config_holds_no_credential():

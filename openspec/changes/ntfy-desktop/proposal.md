@@ -10,7 +10,7 @@ The owner's homelab pushes its alerts through a self-hosted ntfy server to the p
 - The group installs the ntfy command-line client with `mise` (GitHub release, pinned in `mise.lock`).
 - A systemd user unit `ntfy-desktop.service` runs with the graphical session and keeps the client subscribed; `machine update` enables it with the feature and disables it without.
 - A client configuration subscribes to the topics `alerts`, `home`, `battery` and `notice` on `https://ntfy.ditscher.me`; each message becomes a desktop notification with an urgency per topic (`alerts` critical, `home` normal, `battery` and `notice` low).
-- A click on the notification opens the message's link; a second message with the same sequence id replaces the first notification.
+- The message's link is a link line under the text; a second message with the same sequence id replaces the first notification.
 - The access token comes from the env files as `NTFY_TOKEN` and is never stored in the repository.
 - `machine update` cleans up the enable link of a feature unit in any `*.wants` directory, not only in `default.target.wants`.
 - Docs: `docs/features.md` describes the feature, the token and how to test and undo it.

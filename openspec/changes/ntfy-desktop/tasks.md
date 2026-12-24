@@ -9,7 +9,7 @@
 - [x] 2.1 Add the feature `ntfy-desktop` to `ansible/group_vars/all/features.yml` (group `ntfy-desktop`; private desktop optional; work, server, container excluded) and the dotfile group to `mise.toml`; test first in `tests/unit/test_features.py`; verify with `pytest tests/unit/test_features.py tests/unit/test_dotfiles.py -q`
 - [x] 2.2 Add `home/ntfy-desktop/.local/bin/ntfy-desktop` with the mode `show <urgency>`: title or topic, escaped body, urgency, `notify-send` call; test first in `tests/unit/test_ntfy_desktop.py` through the script's functions with a fake `notify-send`; verify with `pytest tests/unit/test_ntfy_desktop.py -q`
 - [x] 2.3 Add the service mode: token through the env loader, exit 78 with a hint when it is missing, replace itself with `ntfy subscribe --from-config`; tests with real env files (plain and with `export` lines) in a temporary home
-- [x] 2.4 Add `home/ntfy-desktop/.config/ntfy/client.yml` (server, four topics, urgency per topic, command ends with `&`) and `home/ntfy-desktop/.config/systemd/user/ntfy-desktop.service` (graphical session, restart, no restart on 78); tests read both files
+- [x] 2.4 Add `home/ntfy-desktop/.config/ntfy/client.yml` (server, four topics, urgency per topic) and `home/ntfy-desktop/.config/systemd/user/ntfy-desktop.service` (graphical session, restart, no restart on 78); tests read both files
 - [x] 2.5 Enable and disable the unit with the feature in `machine_cli/updates.py`; test first in `tests/unit/test_work_net_units.py` (enable, disable, leftover link in `graphical-session.target.wants`)
 
 ## 3. Client installation
@@ -19,8 +19,8 @@
 
 ## 4. Click link and replacement
 
-- [x] 4.1 Click: default action and waiting for `http(s)` links, `xdg-open` when invoked, other schemes ignored; test first
-- [x] 4.2 Replacement: remember notification id and waiting process per sequence id under `$XDG_RUNTIME_DIR/ntfy-desktop/`, show a follow-up with `--replace-id` and end the earlier waiting process; test first
+- [x] 4.1 Link: an `http(s)` click link as a link line under the text, other schemes ignored (first built as a notification action; replaced after the rollout showed that Ubuntu's AppArmor profile of `notify-send` allows no actions)
+- [x] 4.2 Replacement: remember the notification id per sequence id under `$XDG_RUNTIME_DIR/ntfy-desktop/` and show a follow-up with `--replace-id`; test first
 
 ## 5. Docs and host
 
@@ -33,7 +33,7 @@
 - [x] 6.2 `pytest tests/unit -q` (the change touches the update flow, which is shared infrastructure)
 - [x] 6.3 `pre-commit run --files <changed paths>`, then `openspec validate ntfy-desktop --strict`
 - [x] 6.4 Review the branch diff against main with a fresh reviewer, because the change touches the update flow in `machine_cli`; fix findings
-- [ ] 6.5 On the ThinkPad L13 after the merge and with the token in place: `machine update`, `systemctl --user is-active ntfy-desktop`, publish a test message to `notice`; the owner confirms the pop-up, the click and the replacement
+- [ ] 6.5 On the ThinkPad L13 after the merge and with the token in place: `machine update`, `systemctl --user is-active ntfy-desktop`, publish a test message to `notice`; the owner confirms the pop-up, the link in the text and the replacement
 
 ## Workflow follow-up
 

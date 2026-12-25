@@ -33,7 +33,7 @@
 - [x] 6.2 `pytest tests/unit -q` (the change touches the update flow, which is shared infrastructure)
 - [x] 6.3 `pre-commit run --files <changed paths>`, then `openspec validate ntfy-desktop --strict`
 - [x] 6.4 Review the branch diff against main with a fresh reviewer, because the change touches the update flow in `machine_cli`; fix findings
-- [ ] 6.5 On the ThinkPad L13 after the merge and with the token in place: `machine update`, `systemctl --user is-active ntfy-desktop`, publish a test message to `notice`; the owner confirms the pop-up, the link in the text and the replacement
+- [x] 6.5 On the ThinkPad L13 after the merge and with the token in place: `machine update`, `systemctl --user is-active ntfy-desktop`, publish a test message to `notice`; the owner confirms the pop-up, the link in the text and the replacement (done 2026-12-24: unit active, test messages shown, the second replaced the first; confirmed by the owner 2026-12-25)
 
 ## Workflow follow-up
 

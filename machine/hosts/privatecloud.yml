@@ -3,7 +3,6 @@ context: private
 device: server
 features:
   - zsh-full
-  - docker
   - claude-code
   - unattended-upgrades
   - etckeeper

@@ -29,7 +29,8 @@ RUN printf 'APT::Install-Recommends "false";\n' >/etc/apt/apt.conf.d/99-no-recom
     && curl -fsSL https://mise.run | MISE_VERSION=v2026.10.17 MISE_INSTALL_PATH=/usr/local/bin/mise sh \
     && curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh \
     && mkdir -p /usr/share/ansible/collections \
-    && ansible-galaxy collection install ansible.posix \
+    && if [ "$INSECURE_TLS" = 1 ]; then export GIT_SSL_NO_VERIFY=1; fi \
+    && ansible-galaxy collection install "git+https://github.com/ansible-collections/ansible.posix.git,1.6.2" \
         $([ "$INSECURE_TLS" = 1 ] && echo --ignore-certs) \
         -p /usr/share/ansible/collections \
     && rm -f /root/.curlrc \

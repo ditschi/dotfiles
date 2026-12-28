@@ -1,8 +1,11 @@
 ---
 # Collections required by workstation playbooks.
 collections:
-  - name: ansible.posix
-    version: ">=1.5.0"
+  # From GitHub instead of Galaxy: the Galaxy API outage (HTTP 503) breaks CI,
+  # and the tag keeps the install reproducible without version resolution.
+  - name: git+https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: "1.6.2"
     # Optional later (not pulled automatically):
     # - name: community.docker
     # - name: community.general

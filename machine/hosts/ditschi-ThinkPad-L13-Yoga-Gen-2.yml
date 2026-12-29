@@ -28,6 +28,7 @@ features:
   - zram-swap
   - memory-headroom
   - ntfy-desktop
+  - nerd-dictation
 ssh_allow_from:
   - homeserver
   - netmaster

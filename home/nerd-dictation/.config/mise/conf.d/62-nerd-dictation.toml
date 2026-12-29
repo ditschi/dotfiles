@@ -1,0 +1,4 @@
+# nerd-dictation (feature `nerd-dictation`): offline voice dictation, with VOSK as its
+# only runtime dependency (installed into the same isolated environment by pip).
+[tools]
+"pypi:git+https://github.com/ideasman42/nerd-dictation.git#subdirectory=package/python" = { version = "latest", python = "3.12" }

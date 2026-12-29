@@ -61,6 +61,9 @@ packages_by_feature:
   # Touchscreen swipe gestures in the niri session (home/niri-touch)
   touch-device:
     - lisgd
+  # Types nerd-dictation's recognized text on Wayland (home/nerd-dictation)
+  nerd-dictation:
+    - wtype
   # Laptops only (tasks/resolve_packages.yml drops it elsewhere)
   power-profile-switch:
     - power-profiles-daemon

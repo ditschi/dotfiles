@@ -56,3 +56,6 @@ root = "home/ssh-tunnel"
 
 [dotfile_groups.ntfy-desktop]
 root = "home/ntfy-desktop"
+
+[dotfile_groups.nerd-dictation]
+root = "home/nerd-dictation"

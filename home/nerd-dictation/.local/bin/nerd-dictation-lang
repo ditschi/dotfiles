@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Cycles nerd-dictation's language between en and de (feature nerd-dictation), bound to a
+# niri keybind; restarts an active dictation with the new model so the switch is immediate.
+set -euo pipefail
+
+config_dir="$HOME/.config/nerd-dictation"
+mkdir -p "$config_dir"
+lang_file="$config_dir/language"
+lang="$(cat "$lang_file" 2>/dev/null || echo en)"
+if [ "$lang" = en ]; then next=de; else next=en; fi
+echo "$next" >"$lang_file"
+
+if pgrep -f "nerd-dictation begin" >/dev/null; then
+    nerd-dictation end
+    nerd-dictation begin --vosk-model-dir="$config_dir/model-$next" --simulate-input-tool=WTYPE &
+    disown
+fi
+notify-send "Dictation" "Language: $next"

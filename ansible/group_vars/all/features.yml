@@ -111,6 +111,12 @@ feature_table:
     desktop: optional
     server: excluded
     container: excluded
+  nerd-dictation:
+    help: Offline voice dictation (nerd-dictation + VOSK), toggled by a niri keybind
+    groups: [nerd-dictation]
+    desktop: optional
+    server: excluded
+    container: excluded
   lid-switch:
     help: Closing the lid does nothing (laptops only)
     server: excluded

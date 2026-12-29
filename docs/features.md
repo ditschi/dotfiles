@@ -62,6 +62,34 @@ ntfy publish --title "Test" notice "hello from $(hostname)"   # in a shell that 
 
 Undo: remove `ntfy-desktop` from the host config and run `machine update` (disables the unit, unlinks the group, removes the client); delete the token in the ntfy web app.
 
+## Voice dictation (feature `nerd-dictation`)
+
+Optional on desktops, never on servers or in containers. Offline voice dictation in the
+niri session: speech is recognized locally with [VOSK](https://alphacephei.com/vosk/) and
+typed at the cursor with `wtype`, so it works in any focused Wayland window, including
+terminal apps. `Ctrl+Space` starts and stops a dictation session; `Ctrl+Alt+Space` cycles
+the language between English and German, restarting an active session with the new model.
+
+- **Client**: `nerd-dictation` and its only dependency, `vosk`, come from the upstream
+  repository's own pip package, installed by mise into an isolated environment (group
+  `home/nerd-dictation`, pinned in `mise.lock`). `wtype` is an apt package (`packages_by_feature`).
+- **Models**: not installed by Ansible, because they are large binaries that do not belong
+  in the repository. Run `nerd-dictation-setup-models` once by hand; it downloads the small
+  VOSK models (`vosk-model-small-en-us-0.15`, `vosk-model-small-de-0.15`, about 40 MB each)
+  to `~/.config/nerd-dictation/model-en` and `model-de`, skipping a model that is already
+  there. A larger model from <https://alphacephei.com/vosk/models> can replace either
+  directory for better accuracy, at the cost of more CPU and RAM while dictating.
+- **Scripts**: `nerd-dictation-toggle` starts `nerd-dictation begin` in the background with
+  the active language's model (detected by `pgrep -f "nerd-dictation begin"`) or runs
+  `nerd-dictation end`; `nerd-dictation-lang` toggles `~/.config/nerd-dictation/language`
+  (`en` by default) between `en` and `de`. Both show the result with `notify-send`.
+
+Test: press `Ctrl+Space`, speak, press `Ctrl+Space` again; the recognized text appears
+wherever the cursor was focused. `Ctrl+Alt+Space` switches the language for the next
+session (or restarts the current one). Undo: remove `nerd-dictation` from the host config
+and run `machine update` (unlinks the group, removes the apt package); the downloaded
+models under `~/.config/nerd-dictation/` are left in place.
+
 ## Kerberos ticket (work, feature `kerberos`)
 
 The proxy needs a valid Kerberos ticket. On hosts with the feature `kerberos`, the user timer `work-net-kerberos.timer` runs `work-net kerberos refresh --auto` one minute after boot and every 10 minutes, also without a login (linger). It does nothing while the ticket is valid for more than 2 hours, renews it without a password (`kinit -R`) shortly before it expires, and requests a new one with the password only when the ticket is missing or can no longer be renewed and the KDC is reachable. Shell start does not touch the ticket.

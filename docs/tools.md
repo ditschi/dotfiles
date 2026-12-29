@@ -38,9 +38,12 @@ them without sudo; authentication remains a manual step.
 
 OpenCode's global configuration in `home/opencode/.config/opencode/opencode.json` registers
 the family vault MCP server `brain` (`https://brain.home.ditscher.me/mcp`) for every
-project. It contains no secret: OAuth sign-in is per host through `/mcps` or
-`opencode mcp auth brain`, approved with the member secret from Bitwarden
-(`brain MCP member secret (chris)`).
+project on every host with the feature `opencode`, work hosts included. It contains no
+secret: OAuth sign-in is per host through `/mcps` or `opencode mcp auth brain`, approved
+with the member secret from Bitwarden (`brain MCP member secret (chris)`). Without that
+sign-in the server stays configured but disconnected, so do not sign in on work hosts
+unless the vault should be available there; merge any existing `opencode.json` before
+`machine update` moves it aside to `opencode.json.pre-dotfiles`.
 
 On hosts where `$HOME` is a symlink or bind mount (for example `/home/u` → `/mnt/data/home/u`), VS Code's Copilot CLI wrapper in `…/github.copilot-chat/copilotCli` fails to drop itself from `PATH` and starts itself recursively until memory runs out. `~/.shell/common/environment.sh` therefore rewrites that `PATH` entry to its canonical path, so `copilot` reaches the mise-installed CLI. `machine status` notes such a home in the host row (`home is …`).
 

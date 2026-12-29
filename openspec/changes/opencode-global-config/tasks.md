@@ -8,9 +8,9 @@
 
 ## 2. Validation and review
 
-- [x] 2.1 `pre-commit run --files home/opencode/.config/opencode/opencode.json docs/tools.md` including untracked files
+- [x] 2.1 `pre-commit run --files home/opencode/.config/opencode/opencode.json docs/tools.md` including the untracked OpenSpec files `openspec/changes/opencode-global-config/{proposal.md,design.md,tasks.md,specs/user-tools/spec.md}`
 - [x] 2.2 `scripts/aihealth delta --config .aihealth.toml`: no changed supported files
-- [ ] 2.3 Review the branch diff against main with a fresh reviewer and address findings (the first review found missing OpenSpec artifacts and missing documentation of work-host exposure; both were addressed; the second review covers the added default model)
+- [x] 2.3 Review the branch diff against main with a fresh reviewer and address findings (the first review found missing OpenSpec artifacts and missing documentation of work-host exposure; both were addressed; the second review found no blockers or majors and three minor wording/record corrections, which were applied)
 
 ## Workflow follow-up
 

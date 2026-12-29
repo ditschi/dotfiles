@@ -428,11 +428,23 @@ def _authenticate_sudo(sudo: str, interactive: bool) -> None:
                 "in a terminal"
             ),
         )
-    log("sudo for Ansible (fingerprint or password)")
+    log("sudo for Ansible")
     validate = [sudo, "-v"]
     result = _validate_sudo(validate)
+    _notify_sudo_result(not result.returncode)
     if result.returncode:
         _sudo_check_failed(validate, _sudo_failure(result.stderr or ""))
+
+
+def _notify_sudo_result(ok: bool) -> None:
+    """Best-effort desktop notification: a fingerprint prompt otherwise gives no
+    sign that it succeeded or failed once the terminal has scrolled past it."""
+    if not system.have("notify-send"):
+        return
+    body = "Authenticated." if ok else "Authentication failed."
+    system.run(
+        ["notify-send", "--app-name=machine", "sudo for Ansible", body], check=False
+    )
 
 
 def _validate_sudo(validate: List[str]) -> subprocess.CompletedProcess:

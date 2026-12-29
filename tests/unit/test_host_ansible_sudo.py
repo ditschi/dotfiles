@@ -180,6 +180,52 @@ def test_local_run_uses_the_same_sudo_as_become(tmp_path, monkeypatch):
     assert all(c[0] != "sudo" for c in ran)
 
 
+def _capture_notify_send(cli_mod, monkeypatch) -> list:
+    """Patch system.have/run so a notify-send call is captured instead of skipped."""
+    notified: list = []
+    real_run = cli_mod.system.run
+
+    def run(cmd, **kw):
+        cmd = list(cmd)
+        if cmd[0] == "notify-send":
+            notified.append(cmd)
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(
+        cli_mod.system,
+        "have",
+        lambda name: name in ("sudo", "ansible-playbook", "notify-send"),
+    )
+    monkeypatch.setattr(cli_mod.system, "run", run)
+    return notified
+
+
+def test_sudo_authentication_notifies_success(tmp_path, monkeypatch):
+    """A fingerprint prompt otherwise gives no feedback once the terminal scrolls on."""
+    cli_mod, machine, _seen = _sudo_env(tmp_path, monkeypatch)
+    notified = _capture_notify_send(cli_mod, monkeypatch)
+    machine.run_ansible("workstation")
+    assert notified == [
+        ["notify-send", "--app-name=machine", "sudo for Ansible", "Authenticated."]
+    ]
+
+
+def test_sudo_authentication_notifies_failure(tmp_path, monkeypatch):
+    """The log message no longer claims every machine offers a fingerprint prompt."""
+    cli_mod, machine, _seen = _sudo_env(tmp_path, monkeypatch, validate_rc=1)
+    notified = _capture_notify_send(cli_mod, monkeypatch)
+    with pytest.raises(subprocess.CalledProcessError):
+        machine.run_ansible("workstation")
+    assert notified == [
+        [
+            "notify-send",
+            "--app-name=machine",
+            "sudo for Ansible",
+            "Authentication failed.",
+        ]
+    ]
+
+
 def test_ctrl_c_during_sudo_authentication_reaches_sudo_only(tmp_path, monkeypatch):
     """Ctrl+C skips the fingerprint in PAM; machine ignores it while sudo -v runs."""
     import signal

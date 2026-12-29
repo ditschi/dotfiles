@@ -36,13 +36,17 @@ group `openspec`, so OpenSpec comes with any of them. Private hosts preselect Cl
 work hosts Claude Code and Copilot; opencode and containers are opt-in. mise installs
 them without sudo; authentication remains a manual step.
 
-OpenCode's global configuration in `home/opencode/.config/opencode/opencode.json` registers
+OpenCode's global configuration in `home/opencode/.config/opencode/opencode.json` sets
+the default model to Claude Opus through Claude Agent (`claude-agent/opus`) and registers
 the family vault MCP server `brain` (`https://brain.home.ditscher.me/mcp`) for every
 project on every host with the feature `opencode`, work hosts included. It contains no
-secret: OAuth sign-in is per host through `/mcps` or `opencode mcp auth brain`, approved
-with the member secret from Bitwarden (`brain MCP member secret (chris)`). Without that
-sign-in the server stays configured but disconnected, so do not sign in on work hosts
-unless the vault should be available there; merge any existing `opencode.json` before
+credentials. Claude Agent uses the local Claude Code login, so the Claude subscription
+works per host after `claude auth login` and `/connect` → Claude Agent (or `opencode auth
+login claude-agent`); hosts with the feature need `claude-code` for that login. Brain
+sign-in is per host through `/mcps` or `opencode mcp auth brain`, approved with the member
+secret from Bitwarden (`brain MCP member secret (chris)`). Without those sign-ins the model
+falls back to an available provider and the server stays configured but disconnected, so
+do not sign in on work hosts unless needed; merge any existing `opencode.json` before
 `machine update` moves it aside to `opencode.json.pre-dotfiles`.
 
 On hosts where `$HOME` is a symlink or bind mount (for example `/home/u` → `/mnt/data/home/u`), VS Code's Copilot CLI wrapper in `…/github.copilot-chat/copilotCli` fails to drop itself from `PATH` and starts itself recursively until memory runs out. `~/.shell/common/environment.sh` therefore rewrites that `PATH` entry to its canonical path, so `copilot` reaches the mise-installed CLI. `machine status` notes such a home in the host row (`home is …`).

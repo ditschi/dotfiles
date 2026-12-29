@@ -8,4 +8,7 @@ binds {
     // Display key (ThinkPad Fn+F7 sends Super+P): niriDS selector, which also offers Mirror.
     Mod+P hotkey-overlay-title="Display profiles" { spawn "dms" "ipc" "call" "niriDS" "toggle"; }
     XF86Display hotkey-overlay-title="Display profiles" { spawn "dms" "ipc" "call" "niriDS" "toggle"; }
+    // Voice dictation (feature nerd-dictation): types recognized text at the cursor.
+    Ctrl+Space hotkey-overlay-title="Dictation: start/stop" { spawn "nerd-dictation-toggle"; }
+    Ctrl+Alt+Space hotkey-overlay-title="Dictation: switch language" { spawn "nerd-dictation-lang"; }
 }

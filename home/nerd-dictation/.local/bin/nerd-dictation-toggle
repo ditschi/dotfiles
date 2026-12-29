@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Starts or stops nerd-dictation (feature nerd-dictation); bound to a niri keybind.
+# Typed output goes through wtype, so this works in any focused Wayland window.
+set -euo pipefail
+
+config_dir="$HOME/.config/nerd-dictation"
+lang="$(cat "$config_dir/language" 2>/dev/null || echo en)"
+model_dir="$config_dir/model-$lang"
+
+if pgrep -f "nerd-dictation begin" >/dev/null; then
+    nerd-dictation end
+    notify-send "Dictation" "Stopped"
+    exit 0
+fi
+
+if [ ! -d "$model_dir" ]; then
+    notify-send "Dictation" "No model at $model_dir; run nerd-dictation-setup-models first"
+    exit 1
+fi
+
+nerd-dictation begin --vosk-model-dir="$model_dir" --simulate-input-tool=WTYPE &
+disown
+notify-send "Dictation" "Started ($lang)"
